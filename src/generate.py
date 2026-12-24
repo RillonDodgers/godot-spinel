@@ -5,17 +5,16 @@ import json
 from pathlib import Path
 import re
 import sys
-from selection import profile
-from bindings import BASES, RESERVED, generate_bindings
-from exports import DECLARATION, parse_exports
+from .selection import profile
+from .bindings import BASES, RESERVED, generate_bindings
+from .exports import DECLARATION, parse_exports
 
 class ScriptGenerator:
-    def __init__(self, exporting=False):
-        self.exporting = exporting
+    def __init__(self, reserved):
+        self.reserved = reserved
         self.scripts = []
 
     def main(self):
-        self.reserved = binding_metadata()
         self.collect_scripts()
         self.write_entry()
         self.write_metadata()
@@ -25,8 +24,6 @@ class ScriptGenerator:
         sources = sha256()
         for file in ruby_files():
             path = file.relative_to("demo")
-            if self.exporting and str(path) in DEMO_TESTS:
-                continue
             source = file.read_text()
             # Include helpers and paths so edits, deletions and renames invalidate the build.
             sources.update(str(path).encode() + b"\0" + source.encode() + b"\0")
@@ -113,15 +110,20 @@ def update(path, text):
     if not file.exists() or file.read_text() != text:
         file.write_text(text)
 
+
+BINDING_OUTPUTS = [Path("build") / name for name in (
+    "binding-names.json", "profile.json", "bindings.rbs", "spinel.rbs",
+    "bindings.inc", "bindings.rb", "bindings-skipped.txt",
+)]
+
+
 def binding_metadata():
     # Binding discovery depends on the engine API and generator, not gameplay.
-    cache = Path("build/binding-names.json")
-    outputs = [cache, Path("build/profile.json"), Path("build/bindings.rbs"), Path("build/spinel.rbs"),
-               Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
+    cache = BINDING_OUTPUTS[0]
     inputs = [Path("src/selection.py"), Path("src/candidates.py"), Path("build/extension_api.json"),
               Path("src/bindings.py"), Path("src/binding_rbs.py"), Path(__file__),
               Path(".rufo"), Path(".clang-format"), Path("mise.toml")]
-    if all(p.exists() for p in outputs) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
+    if all(p.exists() for p in BINDING_OUTPUTS) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
         data = json.loads(cache.read_text())
         if data.get("profile") == profile():
             return data["reserved"]
@@ -138,11 +140,6 @@ def ruby_files():
         if path.parts[0] != "addons" and not any(p.startswith(".") for p in path.parts):
             yield file
 
-
-# Mirror the demo test exclusions in export_presets.cfg. Do not drop gameplay
-# just because a new script happens to have a similar name.
-DEMO_TESTS = {"check.rb", "check_bindings.rb", "check_exports.rb", "check_motion.rb",
-              "check_stream.rb", "check_mouse.rb", "resource_probe.rb"}
 
 @dataclass
 class Script:
@@ -185,14 +182,3 @@ class Script:
         callbacks = [self.start, "_process", "_physics_process"]
         flags = ", ".join(str(int(name in self.methods)) for name in callbacks)
         return f'    {{"res://{self.path}", "{self.base}", "{self.start}", {flags}, {declarations}}},'
-
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--profile"]:
-        binding_metadata()
-    elif sys.argv[1:] == ["--coverage"]:
-        from api_coverage import coverage
-        summary, report = coverage(json.loads(Path("build/extension_api.json").read_text()))
-        update("build/coverage.txt", report)
-        print(summary, "Full report in build/coverage.txt", sep="\n")
-    else:
-        ScriptGenerator().main()

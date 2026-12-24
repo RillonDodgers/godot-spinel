@@ -1,36 +1,16 @@
 """Measure edit builds and exercise the real plugin in a disposable platformer."""
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
-from time import perf_counter
 
-from check_exports import run
+from tools.project import build, copy_project
+from .support import run
 
-
-def build(root, label):
-    print(label, flush=True)
-    start = perf_counter()
-    subprocess.run(["./build.sh", "--editor", "--timing"], cwd=root, check=True)
-    print(f"Wall time {(perf_counter() - start) * 1000:.1f} ms", flush=True)
-
-
-def copy_project(root):
-    project = root / "demo"
-    for name in ("build.sh", "mise.toml", ".rufo", ".clang-format"):
-        shutil.copy2(name, root)
-    for name in ("demo", "src"):
-        shutil.copytree(name, root / name, ignore=shutil.ignore_patterns(".godot", "__pycache__"))
-    cache = root / "build"
-    cache.mkdir()
-    for name in ("extension_api.json", "cpp", "runtime"):
-        (cache / name).symlink_to((Path("build") / name).resolve(strict=True))
-    return project
 
 class IterationCheck:
     def __init__(self, root):
         self.root = root
-        self.project = copy_project(root)
+        self.project = copy_project(root, fixtures=True)
         self.cache = root / "build"
         self.addon = self.project / "addons/godot_spinel"
 
@@ -82,7 +62,7 @@ class IterationCheck:
         assert after[self.library.name] != before[self.library.name]
         assert (after["scripts.o"] != before["scripts.o"]) == metadata_changed
         path.write_text(original)
-        subprocess.run(["./build.sh", "--editor"], cwd=self.root, check=True)
+        build(self.root, "Restore original")
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:

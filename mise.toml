@@ -2,3 +2,41 @@
 godot = "4.8-stable"
 "gem:rufo" = "0.18.2"
 "pipx:clang-format" = "23.1.8"
+
+[tasks.build]
+description = "Compile optimized gameplay and the editor bridge"
+run = "python3 -B build.py"
+
+[tasks.play]
+description = "Build and play the demo"
+depends = ["build"]
+run = "godot --path demo"
+
+[tasks.editor]
+description = "Build and open the demo in Godot"
+run = ["python3 -B build.py editor", "godot --editor --path demo"]
+
+[tasks.test]
+description = "Run the regression suite in disposable projects"
+run = "python3 -B -m tests.run"
+
+[tasks.benchmark]
+description = "Compare standalone gameplay performance on Apple Silicon"
+depends = ["build"]
+run = "python3 -B -m benchmarks.run"
+
+[tasks.coverage]
+description = "Report Godot API binding coverage"
+run = "python3 -B build.py coverage"
+
+[tasks.export]
+description = "Export and verify build/Platformer.app on Apple Silicon"
+depends = ["build"]
+run = [
+  'godot --headless --path demo --export-release macOS "$PWD/build/Platformer.app"',
+  "codesign --verify --deep --strict build/Platformer.app",
+]
+
+[tasks.clean]
+description = "Remove generated bindings and native outputs, keeping dependencies and exports"
+run = "python3 -B build.py clean"

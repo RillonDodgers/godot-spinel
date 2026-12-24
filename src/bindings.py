@@ -5,14 +5,10 @@ from pathlib import Path
 import re
 import subprocess
 
-if __package__:
-    from .binding_rbs import render
-    from .selection import BASES, DEMO_LOOKUPS, RETAINED, PROFILES, Selection, profile
-    from .candidates import lookup, header
-else:
-    from binding_rbs import render
-    from selection import BASES, DEMO_LOOKUPS, RETAINED, PROFILES, Selection, profile
-    from candidates import lookup, header
+from .binding_rbs import render
+from .selection import BASES, DEMO_LOOKUPS, RETAINED, PROFILES, Selection, profile
+from .candidates import lookup, header
+
 
 CHILD_LOOKUPS = {name: lookup(name) for name in DEMO_LOOKUPS}
 # Ruby keywords, core object operations and handwritten helpers in game.rb.

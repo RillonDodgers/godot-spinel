@@ -1,17 +1,9 @@
 """Check actual editor controls and serialized gameplay in a disposable demo copy."""
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 
-
-def run(project, *args):
-    result = subprocess.run(["mise", "exec", "--", "godot", "--headless", "--path", str(project),
-                             "--fixed-fps", "60", "--quit-after", "1800", *args],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
-    if result.returncode or "ERROR:" in result.stdout or "PASS:" not in result.stdout:
-        raise SystemExit(result.stdout)
-    print(next(line for line in result.stdout.splitlines() if "PASS:" in line))
+from .support import run
 
 
 if __name__ == "__main__":

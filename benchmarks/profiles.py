@@ -4,31 +4,25 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from time import perf_counter
 
-sys.path.insert(0, str(Path("tests").resolve()))
-from check_iteration import copy_project
+from tools.project import DRIVER, FIXTURES, copy_project
 
 
 def compare(root, profile):
     env = dict(os.environ, SPINEL_PROFILE=profile)
-    project = copy_project(root)
+    project = copy_project(root, clean_cpp=True)
+    for name in ("signal_probe.rb", "check_platformer.gd"):
+        shutil.copy2(FIXTURES / name, project)
     cache = root / "build"
-    cpp = cache / "cpp"
-    cpp.unlink()  # replace the disposable project's shared symlink with clean sources
-    shutil.copytree("build/cpp", cpp, ignore=shutil.ignore_patterns(
-        "*.o", "*.a", "gen", ".active-profile", "*.a.profile", ".sconsign*", "__pycache__"))
     addon = project / "addons/godot_spinel"
-    for path in addon.glob("lib*.dylib"):
-        path.unlink()
     print(profile, flush=True)
-    subprocess.run(["./build.sh", "--coverage"], cwd=root, env=env, check=True)
+    subprocess.run([*DRIVER, "coverage"], cwd=root, env=env, check=True)
 
     def build(label):
         start = perf_counter()
-        result = subprocess.run(["./build.sh", "--editor", "--timing"], cwd=root, env=env,
+        result = subprocess.run([*DRIVER, "editor", "--timing"], cwd=root, env=env,
                                 stdout=subprocess.PIPE, text=True, check=True)
         print(label, round(perf_counter() - start, 3), "s", flush=True)
         print("\n".join(line for line in result.stdout.splitlines() if line.endswith(" ms")))

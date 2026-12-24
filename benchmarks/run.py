@@ -1,4 +1,4 @@
-"""Run from repository root after ./build.sh. See benchmarks/README.md."""
+"""Run from repository root after mise run build. See benchmarks/README.md."""
 import argparse
 from hashlib import sha256
 import json
@@ -7,12 +7,10 @@ from pathlib import Path
 import shutil
 import statistics
 import subprocess
-import sys
 import tempfile
 import time
 
-sys.path.insert(0, "tests")
-from check_iteration import copy_project
+from tools.project import DRIVER, copy_project
 
 HERE = Path(__file__).resolve().parent
 NET = Path("build/net").resolve()
@@ -120,7 +118,7 @@ class BenchmarkProject:
     def build(self):
         self.configure()
         if self.language == "rb":
-            subprocess.run(["./build.sh", "--editor"], cwd=self.root, check=True)
+            subprocess.run([*DRIVER, "editor"], cwd=self.root, check=True)
         elif self.language == "cs":
             self.build_dotnet()
         return self.export()
@@ -141,7 +139,7 @@ class BenchmarkProject:
 
     def adapt_scenes(self):
         for path in self.project.glob("*.tscn"):
-            if path.stem in ("main", "player"):
+            if path.stem not in ("platformer", "platform", "coin", "hazard", "section"):
                 path.unlink()
             elif self.language != "rb":
                 scene = path.read_text()

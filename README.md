@@ -4,30 +4,37 @@ Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ru
 
 [Build](#first-build-on-apple-silicon-or-linux-x86-64) · [Attach a script](#attach-a-script) · [Binding coverage](#binding-coverage) · [Tests](#run-the-tests) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
 
+## First build on Apple Silicon or Linux x86-64
+
+Install mise, Python 3, Spinel 2026.12.22.1 and Ruby with RubyGems. The formatters also need uv or pipx. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make. Have the matching Spinel source tree in `../spinel` or `~/Downloads/spinel-2026.12.22.1`. The Downloads copy takes priority. For another location set `SPINEL_SRC` before the first build.
+
+From the repository root, review and trust the mise configuration if prompted. The first build downloads pinned godot-cpp sources using authenticated GitHub CLI when installed, or Git otherwise.
+
+```sh
+mise install
+mise run play
+```
+
+Both Play and the editor build automatically. Use `mise tasks` to list the commands. Close Godot before cleaning or switching profiles and restart it after updating the native bridge.
+
+| Command | Result |
+| --- | --- |
+| `mise run build` | Compile optimized gameplay and the editor bridge |
+| `mise run play` | Build and run the platformer |
+| `mise run editor` | Build and open Godot with automatic reload on F5 |
+| `mise run test` | Run the [regression suite](#run-the-tests) |
+| `mise run benchmark` | Compare standalone games on Apple Silicon |
+| `mise run coverage` | Write the binding report to `build/coverage.txt` |
+| `mise run export` | Build and verify `build/Platformer.app` on Apple Silicon |
+| `mise run clean` | Remove generated code, objects and libraries. Keep dependencies, SDKs, results and exported apps |
+
 ## Try the demos
 
-After building, run `mise exec -- godot --path demo` or open the project with `mise exec -- godot --editor --path demo` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect yellow squares and avoid red blocks. Hitting red returns you to the beginning of that section with your score intact. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
+Run `mise run play` or open the project with `mise run editor` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect yellow squares and avoid red blocks. Hitting red returns you to the beginning of that section with your score intact. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
 
 Open `main.tscn` and press F6 for the original Ruby counter.
 
 Open `player.tscn` and press F6 to run the movement demo. A regular Node2D with `player.rb` attached moves the arrow right at 120 pixels per second. While it runs, edit and save `demo/lib/movement.rb` to try another speed.
-
-## First build on Apple Silicon or Linux x86-64
-
-Use mise, Python 3, Bash and Spinel 2026.12.22.1 on PATH. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make (`make`). The initial build fetches a pinned godot-cpp revision with authenticated GitHub CLI if installed, or Git otherwise. It uses mise, uv and SCons to build the required classes.
-
-Run `mise install` from the repository root to install Godot, Rufo and clang-format. The formatter backends use Ruby with RubyGems and either uv or pipx. The generator tests use the same tools.
-
-The build copies matching Spinel runtime sources into `build/runtime` and compiles a position-independent archive. It looks in `~/Downloads/spinel-2026.12.22.1` and then `../spinel`. Set `SPINEL_SRC` to override both paths.
-
-```sh
-./build.sh
-mise exec -- godot --headless --path demo --import
-mise exec -- godot --headless --path demo --script check.rb
-mise exec -- godot --editor --path demo
-```
-
-Restart Godot once after updating the native editor bridge. Subsequent gameplay and export edits work in the same editor session.
 
 ## Export a standalone Mac game
 
@@ -40,12 +47,11 @@ On Apple Silicon, complete the first build above and install the **Godot 4.8 sta
 After the first build, these commands export, verify and open the release app from the repository root.
 
 ```sh
-mise exec -- godot --headless --path demo --export-release macOS "$PWD/build/Platformer.app"
-codesign --verify --deep --strict build/Platformer.app
+mise run export
 open build/Platformer.app
 ```
 
-Godot runs `./build.sh --export` automatically. It builds a separate release bridge and optimized game under `demo/addons/godot_spinel/.export/`. The GDExtension descriptor places both in `Contents/Frameworks`. The preset exports all resources so scenes spawned by Ruby paths remain available. The PCK contains short markers at the original `.rb` paths. Script attachments, base classes, methods and Inspector defaults use compiled metadata. Ruby source text is unavailable at runtime. Names, literal values and export declarations can still be visible in the binaries.
+The plugin builds a separate release bridge and optimized game under `demo/addons/godot_spinel/.export/`. The GDExtension descriptor places both in `Contents/Frameworks`. The preset exports all resources so scenes spawned by Ruby paths remain available. The PCK contains short markers at the original `.rb` paths. Script attachments, base classes, methods and Inspector defaults use compiled metadata. Ruby source text is unavailable at runtime. Names, literal values and export declarations can still be visible in the binaries.
 
 If compilation fails, look for the first Ruby file and line in **Spinel Build** or the CLI output. Godot 4.8 also reports a missing `Spinel-build-failed.zip` template. This deliberate error stops the exporter before it clears an existing app. Fix the saved source and export again. Other failures during packaging or signing can still leave incomplete output. Use **Export Project** for the full app. A PCK alone cannot run compiled gameplay.
 
@@ -53,21 +59,11 @@ This preset uses local ad-hoc signing via Apple’s `codesign` with library vali
 
 ## Edit and play
 
-Press **F5**. The plugin runs `./build.sh --editor` before starting the game. While playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
+Press **F5**. The plugin builds saved Ruby scripts before starting the game. While playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
 
 Rapid saves are grouped. If you save during a build, the plugin discards the outdated result and builds the latest files. The Output panel reports builds and module generations. On a compiler error, **Spinel Build** shows the compiler output. Click the first recognized Ruby file and line to jump to it. The running scene keeps going and the previous library stays intact. Fix the error and save to retry automatically. If the initial build fails, fix it and press Play again.
 
 Automatic reload requires an editor Play session with the debugger connected, a saved scene and a writable project filesystem supporting hard links. It watches saved `.rb` files, including helpers, outside hidden directories and the top-level `addons` directory. Unsaved buffers and scene-only edits do not trigger builds. Standalone command-line runs do not watch files.
-
-Use `./build.sh --editor --timing` for a breakdown of generation, Spinel, native compilation and linking. Editor builds use `-O0` for the generated game C and reuse a precompiled Spinel header on macOS. Run `./build.sh` for optimized gameplay (`-O2`). Each mode caches its own game object and switching modes relinks the library.
-
-## Gameplay module replacement
-
-Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. Both libraries live in `demo/addons/godot_spinel/` with a `.dylib` suffix on macOS and `.so` on Linux. Run `./build.sh` and restart the editor once when upgrading the bridge.
-
-To exercise the replacement test after building, run `python3 -B tests/check_reload.py`. It builds two versions in a temporary project and runs one Godot process. The test alternates the player’s horizontal velocity between 360 and 800 pixels per second over 42 swaps, reusing the same PackedScene. It also checks an incompatible module, signal connections, pickups and forced GC.
-
-The experimental `RubyLanguage.reload_gameplay()` method is for the main thread between scenes. Free every Ruby attachment first and wait for queued deletions. A live attachment returns `ERR_BUSY`. The bridge validates the new module and initializes it before retiring the previous one. A rejected module leaves the previous code available. Instantiate the scene again after a successful swap. Ruby state is recreated. This test uses single-threaded gameplay with no background tasks or custom signal handlers.
 
 ## Attach a script
 
@@ -76,7 +72,7 @@ The Spinel Build plugin sets two-space indentation for `.rb` tabs in Godot’s s
 1. Select a Control, Node2D, Area2D or CharacterBody2D without a script, then choose Attach Script and select Ruby.
 2. For CharacterBody2D, load `res://platform_player.rb` and add a collision shape. For Node2D, load `res://player.rb`. For Control, enter `res://main.rb` and click Load. Give the Control a Label child named `Label`.
 3. To create a new script, use a new path such as `res://status.rb` and click Create. Keep the generated class name unique and put your code in `_ready`, `_process(delta)` or `_physics_process(delta)`.
-4. Save the script and scene. The Spinel Build plugin runs `build.sh` before Play. For command-line runs, build manually after edits.
+4. Save the script and scene. Use F5 or `mise run play` to build and run the saved changes.
 
 ```ruby
 class Status < Godot::Control
@@ -183,22 +179,13 @@ button.button_mask = Godot::MouseButtonMask::MOUSE_BUTTON_MASK_LEFT | Godot::Mou
 
 Node and Control references borrow native IDs. Texture2D and KinematicCollision2D results are retained by the script whose callback obtained them. Null results become `nil`. A freed or wrong-type argument raises `TypeError`. Each attachment holds one reference per distinct resource until detach. For frequent collision queries, call `hit.release` after reading the result to avoid accumulating resources. This drops the attachment's shared hold on that ID, including for other wrappers. Godot may still own the resource, for example through `sprite.texture`.
 
-The build writes the full generated declarations to `build/bindings.rbs`. Spinel imports the tested integer getter subset from `build/spinel.rbs`. See [signature validation](docs/architecture.md#generation-and-build).
+The build writes the full generated declarations to `build/bindings.rbs`. Spinel imports the tested integer getter subset from `build/spinel.rbs`. See [signature validation](docs/architecture.md#binding-generation).
 
-Run `./build.sh --coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
+Run `mise run coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
 
 ### Choose a binding profile
 
-The default `demo` keeps the small build. Use `ui` for Range, ProgressBar and ColorRect, `probe` to add Polygon2D and RayCast2D, or `expanded` for the larger UI, 2D and singleton batches. From the same shell, run
-
-```sh
-export SPINEL_PROFILE=expanded
-./build.sh --coverage
-./build.sh
-mise exec -- godot --editor --path demo
-```
-
-The editor inherits the profile for Play, reload and export. Close Godot before switching profiles because the native bridge changes. Remove uses of optional APIs, run `unset SPINEL_PROFILE` and rebuild to return to the demo. Profiles share the installed library paths.
+The default `demo` profile keeps builds small. For more UI, 2D and singleton bindings, close Godot and run `SPINEL_PROFILE=expanded mise run editor`. The editor inherits this selection for Play, reload and export. Use the same prefix for other tasks that need the expanded API. To return to the default, remove uses of optional APIs, close Godot and run `mise run editor` without the prefix.
 
 ```ruby
 get_progress_bar("HUD/Health").value = 75.0
@@ -211,37 +198,13 @@ Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try anothe
 
 ## Performance on Apple Silicon
 
-After the first build and macOS template setup, run `python3 -B benchmarks/run.py`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
+After the first build and macOS template setup, run `mise run benchmark`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
 
 ## Run the tests
 
-```sh
-python3 -B -m unittest discover -s tests
-./build.sh
-python3 -B tests/check_rbs.py  # requires the Ruby rbs gem and CLI
-python3 -B tests/check_families.py  # five-class probe, removal and cache checks
-SPINEL_PROFILE=expanded python3 -B tests/check_families.py
-python3 -B tests/check_exports.py
-python3 -B tests/check_iteration.py
-python3 -B tests/check_reload.py
-python3 -B tests/check_auto_reload.py
-# Apple Silicon with the matching export template and English editor UI
-python3 -B tests/check_macos_export.py
-mise exec -- godot --headless --path demo --script check_exports.rb
-mise exec -- godot --headless --path demo --script check_bindings.rb
-mise exec -- godot --headless --path demo --script check_animation.gd --fixed-fps 60
-mise exec -- godot --headless --path demo --script check_resources.gd --fixed-fps 60
-# Native display required to change and restore mouse mode
-mise exec -- godot --path demo --resolution 160x100 --script check_mouse.rb
-mise exec -- godot --headless --path demo --script check.rb
-mise exec -- godot --headless --path demo --script check_stream.rb --fixed-fps 60
-for fps in 30 60 120; do
-    mise exec -- godot --headless --path demo --script check_platformer.gd --fixed-fps "$fps" || exit 1
-    mise exec -- godot --headless --path demo --script check_motion.rb --fixed-fps "$fps" || exit 1
-done
-```
+Install the Ruby `rbs` gem and CLI. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
 
-Run the tests with the demo scenes at their checked-in defaults. The automatic reload test starts a headless editor and uses Play in a disposable project. It checks both save paths, movement, jumping, defaults, helper edits, failure recovery, overlapping saves, process identity, physics progress, signals and forced GC. It reports save-to-first-physics-tick latency and resident memory. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks transforms, typed children, signal preservation and freed IDs. The counter test checks Control sizing, independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+Use `mise run test --display` to include the mouse mode check on a native display. The standalone export check runs on Apple Silicon when the Godot 4.8 macOS template is installed and requires an English editor UI. The runner reports skipped checks. See [test isolation](docs/architecture.md#test-isolation) for fixture and cache handling.
 
 ## Prototype limits
 

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 
-from check_iteration import build, copy_project
+from tools.project import FIXTURES, build, copy_project
 
 class MacExportCheck:
     def __init__(self, root, destination):
@@ -27,8 +27,6 @@ class MacExportCheck:
         self.check_relocated_app()
 
     def build_editor_library(self):
-        if (self.addon / ".export").exists():
-            shutil.rmtree(self.addon / ".export")
         build(self.root, "Start from an editor build")
         self.dev = (self.addon / "libgame.dylib").read_bytes()
 
@@ -42,6 +40,7 @@ class MacExportCheck:
         (self.addon / "editor.gd").unlink()
         editor = (self.root / "Editor.app").rename(self.destination / "Editor.app")
         inspect(editor)
+        assert b"signal_probe.rb" not in (editor / "Contents/Frameworks/libgame.dylib").read_bytes()
         launch(editor)
 
     def check_cli_export(self):
@@ -125,7 +124,8 @@ def launch(app, gameplay=False):
 def instrument(project):
     # Release templates ignore --script. Run the existing input driver as a
     # test-only autoload against the actual boot scene in this copy.
-    driver = (project / "check_platformer.gd").read_text()
+    shutil.copy2(FIXTURES / "signal_probe.rb", project)
+    driver = (FIXTURES / "check_platformer.gd").read_text()
     driver = driver.replace("extends SceneTree", "extends Node").replace("_initialize()", "_ready()")
     driver = driver.replace("quit(", "get_tree().quit(").replace("await physics_frame", "await get_tree().physics_frame")
     driver = driver.replace('load("res://platformer.tscn").instantiate()\n    root.add_child(scene)',

@@ -6,17 +6,16 @@ import subprocess
 import sys
 import tempfile
 
-from check_iteration import copy_project, build
-from check_exports import run
+from tools.project import copy_project, build
+from .support import run
 
 
 def check(root):
-    project = copy_project(root)
+    project = copy_project(root, fixtures=True)
     cache = root / "build"
-    # Profile changes rewrite godot-cpp's generated headers. Isolate this test
-    # from other builds and leave the caller's installed selection untouched.
-    (cache / "cpp").unlink()
-    shutil.copytree("build/cpp", cache / "cpp")
+    # Only this disposable build needs the intermediate Milestone 10 selection.
+    with (root / "src/selection.py").open("a") as selection:
+        selection.write('\nPROFILES["probe"] = ("meters", "geometry")\n')
     for source in Path("tests/families").iterdir():
         if source.name == "expanded.rb" and os.environ["SPINEL_PROFILE"] != "expanded":
             continue

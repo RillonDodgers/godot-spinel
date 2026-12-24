@@ -5,13 +5,13 @@ import subprocess
 import sys
 import tempfile
 
-from check_exports import run
-from check_iteration import build, copy_project
+from .support import run
+from tools.project import build, copy_project
 
 class ReloadCheck:
     def __init__(self, root):
         self.root = root
-        self.project = copy_project(root)
+        self.project = copy_project(root, fixtures=True)
         self.addon = self.project / "addons/godot_spinel"
         self.library = self.addon / ("libgame.dylib" if sys.platform == "darwin" else "libgame.so")
 

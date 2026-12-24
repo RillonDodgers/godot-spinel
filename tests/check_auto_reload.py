@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from time import monotonic, sleep
 
-from check_iteration import build, copy_project
+from tools.project import build, copy_project
 
 class ReloadSession:
     def __init__(self, root, editor):
@@ -126,7 +126,7 @@ class ReloadSession:
             sleep(.005)
 
 def check(root):
-    project = copy_project(root)
+    project = copy_project(root, fixtures=True)
     addon = project / "addons/godot_spinel"
     for name in ("observe.gd", "editor.gd"):
         shutil.copyfile(Path("tests/reload") / name, addon / name)

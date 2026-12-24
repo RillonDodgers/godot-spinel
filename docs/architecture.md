@@ -4,14 +4,30 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 
 ## Generation and build
 
-`build.sh` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
+Mise and the Godot plugin call the same Python driver. The driver takes a build lock, prepares dependencies and passes the binding metadata to the script generator. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
+
+## Test isolation
+
+`tools/project.py` copies sources and the demo into disposable directories for tests and benchmarks. It shares the installed runtime and API dump and copies godot-cpp so regenerated headers stay local. Checks can overlay `tests/fixtures` on a copy. Normal gameplay and release builds discover the same scripts, with no test names in the generator or preset. The export check first verifies an ordinary app and then instruments a temporary copy to exercise the relocated game.
+
+## Gameplay module replacement
+
+Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. Both libraries live in `demo/addons/godot_spinel/` with a `.dylib` suffix on macOS and `.so` on Linux. Run `mise run build` and restart the editor once when upgrading the bridge.
+
+The replacement test in `mise run test` builds two versions in a temporary project and runs one Godot process. The test alternates the player’s horizontal velocity between 360 and 800 pixels per second over 42 swaps, reusing the same PackedScene. It also checks an incompatible module, signal connections, pickups and forced GC.
+
+The experimental `RubyLanguage.reload_gameplay()` method is for the main thread between scenes. Free every Ruby attachment first and wait for queued deletions. A live attachment returns `ERR_BUSY`. The bridge validates the new module and initializes it before retiring the previous one. A rejected module leaves the previous code available. Instantiate the scene again after a successful swap. Ruby state is recreated. This test uses single-threaded gameplay with no background tasks or custom signal handlers.
+
+## Binding generation
+
+`build.py` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
 
 | Source | Responsibility | Generated files under `build/` |
 | --- | --- | --- |
 | `src/selection.py`, `src/candidates.py` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
 | `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt` |
 | `src/binding_rbs.py` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
-| `src/api_coverage.py` | Apply discovery rules across the entire API with `./build.sh --coverage` | `coverage.txt` |
+| `src/api_coverage.py` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
 | `src/generate.py` | Discover scripts and generate lifecycle dispatch | `entry.rb`, `scripts.inc` |
 | `src/exports.py` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
@@ -43,7 +59,7 @@ Node and Control arguments are resolved through ObjectDB. Ruby checks non-null a
 
 ## Reload during Play
 
-The editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker runs `build.sh --editor --watch`. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
+The editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker runs `build.py watch`. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
 
 Editor and CLI builds share a lock. `src/build_native.py` compares paths and change times across generation and compilation. Concurrent edits invalidate Spinel’s cache and return status 75 for a retry. Watch builds refuse a stale bridge, link a fresh file and return the installed module’s SHA-256.
 
@@ -59,9 +75,9 @@ The bridge owns cached callback names from scene initialization through shutdown
 
 ## macOS export
 
-The export plugin runs `build.sh --export` synchronously. Release builds omit debugger capture and module replacement. Keep the demo test exclusions in the export preset aligned with `src/generate.py`. Export all resources so dynamically loaded PackedScenes remain available.
+The export plugin runs `build.py release` synchronously. Release builds omit debugger capture and module replacement. Export all resources so dynamically loaded PackedScenes remain available.
 
-In Godot 4.8, the export callback returns void. Reporting an error alone leaves the export running. On build failure the plugin temporarily selects an impossible template path under `project.godot` and restores the original option in `_export_end`. The exporter tries to open the template before clearing the destination. Recheck this ordering when upgrading Godot and run `python3 -B tests/check_macos_export.py`.
+In Godot 4.8, the export callback returns void. Reporting an error alone leaves the export running. On build failure the plugin temporarily selects an impossible template path under `project.godot` and restores the original option in `_export_end`. The exporter tries to open the template before clearing the destination. Recheck this ordering when upgrading Godot and run `mise run test`.
 
 ## References
 

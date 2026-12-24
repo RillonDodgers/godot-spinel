@@ -1,14 +1,9 @@
 """Measure declared API compatibility separately from native build selection."""
 from collections import Counter
 
-if __package__:
-    from .selection import Selection, PROFILES, profile
-    from .candidates import Candidate, enum_owners, header, lookup
-    from .bindings import RETAINED, TYPES, discover, discover_signals, named_types, singleton_exclusions
-else:
-    from selection import Selection, PROFILES, profile
-    from candidates import Candidate, enum_owners, header, lookup
-    from bindings import RETAINED, TYPES, discover, discover_signals, named_types, singleton_exclusions
+from .selection import Selection, PROFILES, profile
+from .candidates import Candidate, enum_owners, header, lookup
+from .bindings import RETAINED, TYPES, discover, discover_signals, named_types, singleton_exclusions
 
 
 def exclusion_group(reason):

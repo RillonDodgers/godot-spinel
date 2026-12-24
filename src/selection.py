@@ -1,10 +1,7 @@
 """Resolve named batches once for the bridge, generator, editor and coverage."""
 import os
 
-if __package__:
-    from .candidates import Candidate, ancestors, enum_owners, lookup
-else:
-    from candidates import Candidate, ancestors, enum_owners, lookup
+from .candidates import Candidate, ancestors, enum_owners, lookup
 
 
 # Lifecycle dispatch is independent of the set of child lookup helpers.
@@ -28,8 +25,6 @@ FAMILIES = {
 }
 PROFILES = {
     "demo": (),
-    "ui": ("meters",),
-    "probe": ("meters", "geometry"),
     "expanded": tuple(FAMILIES),
 }
 

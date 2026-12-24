@@ -986,7 +986,7 @@ static void start(ModuleInitializationLevel level) {
     ResourceSaver::get_singleton()->add_resource_format_saver(saver);
     if (!Engine::get_singleton()->is_editor_hint()) {
 #ifndef SPINEL_STANDALONE
-        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run build.sh.");
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run mise run build.");
         auto *debugger = EngineDebugger::get_singleton();
         if (OS::get_singleton()->has_feature("editor") && debugger->is_active()) {
             debugger->register_message_capture("spinel", callable_mp(static_cast<RubyLanguage *>(language), &RubyLanguage::capture));

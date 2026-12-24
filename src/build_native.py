@@ -1,30 +1,31 @@
 """Build independent native units, publishing only a completely linked extension."""
 from hashlib import sha256
 from pathlib import Path
+import logging
 import os
 import subprocess
 import sys
 from time import perf_counter
 
-from generate import ScriptGenerator, ruby_files, update
+from .generate import ruby_files, update
 
 BUILD = Path("build")
 RUNTIME = BUILD / "runtime/lib"
 BRIDGE = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden",
           "-Ibuild/cpp/gen/include", "-Ibuild/cpp/include",
           "-Ibuild/cpp/gdextension", "-Ibuild"]
-TOOLS = ["build.sh", __file__]
+TOOLS = ["build.py", __file__]
 
 class NativeBuild:
     RUNTIME_ARCHIVE = RUNTIME / "libspinel_rt_pic.a"
 
-    def __init__(self, archive, target, options):
+    def __init__(self, archive, target, mode):
         self.archive = archive
         self.target = target
         self.host = target.with_name("libspinel" + target.suffix)
-        self.editor = "--editor" in options
-        self.exporting = "--export" in options
-        self.watch = "--watch" in options
+        self.editor = mode in ("editor", "watch")
+        self.exporting = mode == "release"
+        self.watch = mode == "watch"
         self.mac = sys.platform == "darwin"
         self.mode = "editor" if self.editor else "optimized"
         self.last_mode = BUILD / ("export-linked-mode" if self.exporting else "linked-mode")
@@ -34,11 +35,11 @@ class NativeBuild:
         self.runtime = BUILD / "runtime.o"
         self.collector = BUILD / "module_gc.o"
 
-    def main(self):
+    def main(self, generator):
         self.initial = revision()
         started = perf_counter()
         try:
-            ScriptGenerator(self.exporting).main()
+            generator.main()
             elapsed("Generation", started)
             self.compile()
             self.link()
@@ -170,8 +171,7 @@ def stale(output, *inputs):
 
 
 def elapsed(label, started):
-    if "--timing" in sys.argv:
-        print(f"{label:<20} {(perf_counter() - started) * 1000:7.1f} ms", flush=True)
+    logging.info("%-20s %7.1f ms", label, (perf_counter() - started) * 1000)
 
 
 class CompileUnit:
@@ -234,9 +234,3 @@ def warm_library(library, host):
         os.link(library, candidate)
         (candidate.parent / host.name).symlink_to(host.resolve())
         ctypes.CDLL(str(candidate.resolve()))
-
-if __name__ == "__main__":
-    try:
-        NativeBuild(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]).main()
-    except subprocess.CalledProcessError as error:
-        sys.exit(error.returncode)

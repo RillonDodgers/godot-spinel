@@ -31,10 +31,10 @@ class GameplayExport extends EditorExportPlugin:
 			return
 		var output := []
 		var started := Time.get_ticks_msec()
-		var script := ProjectSettings.globalize_path("res://../build.sh")
+		var script := ProjectSettings.globalize_path("res://../build.py")
 		if get_option("binary_format/architecture") != "arm64":
 			output.append("Select arm64 in Binary Format → Architecture.")
-		elif OS.execute("bash", [script, "--export"], output, true) == 0:
+		elif OS.execute("python3", ["-B", script, "release"], output, true) == 0:
 			print("Spinel: optimized gameplay ready in %d ms" % (Time.get_ticks_msec() - started))
 			build_finished.emit("")
 			return
@@ -67,7 +67,7 @@ var sources := {}
 var next_scan := 0
 var due := 0
 var started := 0
-var builder := ProjectSettings.globalize_path("res://").path_join("../build.sh")
+var builder := ProjectSettings.globalize_path("res://").path_join("../build.py")
 
 func _export_result(output: String) -> void:
 	_clear_errors()
@@ -183,7 +183,7 @@ func _scan(path := "res://", result := {}) -> Dictionary:
 
 static func _compile(script: String) -> Dictionary:
 	var output := []
-	var status := OS.execute("bash", [script, "--editor", "--watch"], output, true)
+	var status := OS.execute("python3", ["-B", script, "watch"], output, true)
 	return {"status": status, "output": "\n".join(output)}
 
 func _process(_delta: float) -> void:
@@ -231,7 +231,7 @@ func _build() -> bool:
 	sources = _scan()
 	_clear_errors()
 	var output := []
-	var status := OS.execute("bash", [builder, "--editor"], output, true)
+	var status := OS.execute("python3", ["-B", builder, "editor"], output, true)
 	if status != 0:
 		_show_errors("\n".join(output))
 		return false

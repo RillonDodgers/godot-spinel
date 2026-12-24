@@ -1,6 +1,59 @@
+# Milestone 12 — Compilation performance and scalability
+
+**Next up · 12.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
+
+In the [Milestone 10 measurements](#build-cost), moving from 18 to 93 classes added 0.957 seconds to a gameplay edit. Spinel accounted for 0.956 seconds of that increase. Start by reproducing the gap across repeated runs before choosing an optimization.
+
+### 12.1 — Establish a repeatable baseline
+
+Measure clean builds, unchanged builds, gameplay edits, helper edits and Inspector default changes for both profiles. Separate binding generation, godot-cpp, Spinel, native compilation, linking and scene restart. Record compiler peak memory separately from Godot's runtime memory.
+
+**Pass when** one command produces comparable results with tool versions, machine details, cache state, sample counts, median and p95 edit latency.
+
+### 12.2 — Reduce the cost of gameplay edits
+
+Profile how much work Spinel repeats for unchanged bindings. Investigate reuse or smaller compiler inputs while preserving the selected Ruby API, RBS and native ABI. The pinned compiler rejects combining `--incremental` with `--ext-init`.
+
+**Pass when** repeated measurements show a lower median expanded edit time and a smaller gap between profiles without slowing the demo beyond measured run-to-run variation. Unchanged builds must skip generation, compilation and linking.
+
+### 12.3 — Test scaling and cache invalidation
+
+Vary binding count and gameplay script count independently in disposable projects. Exercise additions, deletions, renames, profile switches, failed builds and overlapping saves. Compare incremental results with clean builds.
+
+**Pass when** the report shows where time and memory grow, gameplay-only edits reuse the bridge, and every change produces the same observable behavior as a clean build. A failed or superseded build must leave the last working game available.
+
+### 12.4 — Verify the gains end to end
+
+Publish before-and-after timings, peak memory, binary sizes and coverage for both profiles. Measure save-to-first-tick latency during Play and check optimized export builds separately.
+
+**Pass when** the [regression suite](../README.md#run-the-tests) passes, including RBS, signal cleanup, resource ownership, reload, automatic reload and macOS export. Preserve scene replacement semantics. Live instance migration remains deferred.
+
 # Milestone 11 — Simplification and developer experience
 
-**Next up · 11.1** Give contributors one workflow from checkout through export. Keep F5, live reload and editor export working through the same build implementation. Finish this before measuring compiler performance.
+**11.1–11.6 complete.** The [daily commands](../README.md#first-build-on-apple-silicon-or-linux-x86-64) and the Godot plugin use the same [build driver](../build.py). The original audit and plan are in commit `36aff58`.
+
+## Consolidation results
+
+| Area | Before | After |
+| --- | --- | --- |
+| Commands | No mise tasks, manual regression sequence | Eight tasks, one regression command |
+| Public binding profiles | demo, ui, probe, expanded | demo and expanded. The five-class probe runs in a temporary test project |
+| Compiled scripts | 15 development, 8 release | The same 7 in both builds |
+| Ruby under demo, including helpers | 613 lines | 192 lines. All 421 lines of test code moved to [fixtures](../tests/fixtures) |
+| Test exclusions | Separate generator and export preset lists | Neither needs test filenames |
+| Benchmark setup | Both drivers imported a test program | [Shared disposable projects](../tools/project.py) with private godot-cpp headers |
+| Unit tests | 22 | 25, adding cleanup, invalid arguments and fixture isolation |
+
+Removed the shell driver, direct generator and native CLIs, duplicate package import paths and the export-only script filter. The new runner, task definitions and tests increased total repository lines. The reduction is in everyday commands, public options and compiled inputs. The native module ABI and reload protocol are unchanged.
+
+## Verification on Apple Silicon
+
+- Built from a fresh copy of tracked sources with `mise install`, the pinned godot-cpp download and the sibling Spinel source tree. Tested a warm build, clean, rebuild, headless Play and editor startup, and a signed release export. Development and release script tables matched byte for byte.
+- `mise run test --display` passed the Inspector and RBS checks, both optional binding batches and removal, 42 module swaps, 20 automatic reloads, signal cleanup, resource ownership, 500 streamed sections, native mouse mode and gameplay at 30, 60 and 120 FPS. Editor and CLI exports passed failure recovery and relocated standalone execution.
+- Both profile checks passed clean and unchanged builds and gameplay edits. Coverage remained at 18 and 93 classes. A one-run benchmark smoke test completed for Ruby, GDScript and C# after removing unrelated scenes from benchmark projects. Use repeated runs for performance conclusions.
+- Linux x86-64 remains unverified in this pass. Export and runtime benchmarks still require Apple Silicon and the macOS template.
+
+## Original implementation plan
 
 ### 11.1 — Audit and baseline
 
@@ -38,36 +91,6 @@ Lead the README with setup and daily commands. Move build internals to architect
 
 **Pass when** a contributor can build and test from the documented instructions without project-specific environment overrides or manual fixture setup.
 
-# Milestone 12 — Compilation performance and scalability
-
-**After consolidation · 12.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
-
-In the [Milestone 10 measurements](#build-cost), moving from 18 to 93 classes added 0.957 seconds to a gameplay edit. Spinel accounted for 0.956 seconds of that increase. Start by reproducing the gap across repeated runs before choosing an optimization.
-
-### 12.1 — Establish a repeatable baseline
-
-Measure clean builds, unchanged builds, gameplay edits, helper edits and Inspector default changes for both profiles. Separate binding generation, godot-cpp, Spinel, native compilation, linking and scene restart. Record compiler peak memory separately from Godot's runtime memory.
-
-**Pass when** one command produces comparable results with tool versions, machine details, cache state, sample counts, median and p95 edit latency.
-
-### 12.2 — Reduce the cost of gameplay edits
-
-Profile how much work Spinel repeats for unchanged bindings. Investigate reuse or smaller compiler inputs while preserving the selected Ruby API, RBS and native ABI. The pinned compiler rejects combining `--incremental` with `--ext-init`.
-
-**Pass when** repeated measurements show a lower median expanded edit time and a smaller gap between profiles without slowing the demo beyond measured run-to-run variation. Unchanged builds must skip generation, compilation and linking.
-
-### 12.3 — Test scaling and cache invalidation
-
-Vary binding count and gameplay script count independently in disposable projects. Exercise additions, deletions, renames, profile switches, failed builds and overlapping saves. Compare incremental results with clean builds.
-
-**Pass when** the report shows where time and memory grow, gameplay-only edits reuse the bridge, and every change produces the same observable behavior as a clean build. A failed or superseded build must leave the last working game available.
-
-### 12.4 — Verify the gains end to end
-
-Publish before-and-after timings, peak memory, binary sizes and coverage for both profiles. Measure save-to-first-tick latency during Play and check optimized export builds separately.
-
-**Pass when** the [regression suite](../README.md#run-the-tests) passes, including RBS, signal cleanup, resource ownership, reload, automatic reload and macOS export. Preserve scene replacement semantics. Live instance migration remains deferred.
-
 # Milestone 10 — Automate Godot API expansion
 
 **10.1 complete.** The candidate report preserves the baseline and ranks compatible declarations by receiver family.
@@ -97,7 +120,7 @@ Expanded lookup names reserve four additional otherwise compatible methods and i
 
 ### Build cost
 
-Run `python3 -B benchmarks/profiles.py` after the first build. One Apple M1 Pro run with Godot 4.8 and Spinel 2026.12.22.1 produced the following results. Clean editor builds use fresh godot-cpp objects, bindings and game objects with local sources, the dumped API and the Spinel runtime archive already available. The edit changes the speed default from 360 to 380. Sizes are bytes. Peak RSS covers the entire headless Godot platformer check at 60 FPS, measured with macOS `time -l`. Small differences can reflect run-to-run noise.
+Run `python3 -B -m benchmarks.profiles` after the first build. One Apple M1 Pro run with Godot 4.8 and Spinel 2026.12.22.1 produced the following results. Clean editor builds use fresh godot-cpp objects, bindings and game objects with local sources, the dumped API and the Spinel runtime archive already available. The edit changes the speed default from 360 to 380. Sizes are bytes. Peak RSS covers the entire headless Godot platformer check at 60 FPS, measured with macOS `time -l`. Small differences can reflect run-to-run noise.
 
 | Measurement | Demo | Expanded |
 | --- | ---: | ---: |
@@ -113,7 +136,7 @@ The demo remains the default because the expanded build adds about one second pe
 
 ## Starting point
 
-Run `./build.sh --coverage` and inspect `build/coverage.txt`. The Godot 4.8 baseline after Milestone 9 is below. The last column measures the gap between compatible signatures and enabled bindings. Compilation, receiver access and lifetime tests can narrow that gap.
+Run `mise run coverage` and inspect `build/coverage.txt`. The Godot 4.8 baseline after Milestone 9 is below. The last column measures the gap between compatible signatures and enabled bindings. Compilation, receiver access and lifetime tests can narrow that gap.
 
 | API | Declared | Eligible | Enabled | Eligible but disabled |
 | --- | ---: | ---: | ---: | ---: |
@@ -223,7 +246,7 @@ The build emits full RBS and a separate compiler input for integer instance gett
 
 ### 9.6 — Generalize object references and resource ownership
 
-Node and Control use checked borrowed IDs. KinematicCollision2D and Texture2D use attachment-owned references with optional early release. [ResourceProbe](../demo/resource_probe.rb) checks nulls, wrong types, GC, collision data and texture assignment. The reload test verifies release with a weak reference during repeated module replacements. Other object types remain excluded pending lifetime tests.
+Node and Control use checked borrowed IDs. KinematicCollision2D and Texture2D use attachment-owned references with optional early release. [ResourceProbe](../tests/fixtures/resource_probe.rb) checks nulls, wrong types, GC, collision data and texture assignment. The reload test verifies release with a weak reference during repeated module replacements. Other object types remain excluded pending lifetime tests.
 
 ## Verification
 
