@@ -7,11 +7,11 @@ class CheckExports < Godot::SceneTree
   end
 
   def _process(delta)
-    world = get_node_2d("World").ruby_script
-    player = get_node_2d("World/Player").ruby_script
-    first = get_node_2d("World/Section0/Coin0").ruby_script
-    second = get_node_2d("World/Section0/Coin1").ruby_script
-    hazard = get_node_2d("World/Section0/Hazard").ruby_script
+    world = get_node_2d("World")
+    player = get_node_2d("World/Player")
+    first = get_node_2d("World/Section0/Coin0")
+    second = get_node_2d("World/Section0/Coin1")
+    hazard = get_node_2d("World/Section0/Hazard")
     world.score_prefix = "Test "
     player.speed = 123.5
     original = second.coin_value

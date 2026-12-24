@@ -77,17 +77,23 @@ The demo reuses a Vector2 allocated in `initialize` to avoid allocating one ever
 
 The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins. The live scene count is bounded. The score history stores one key per pickup for the life of the run.
 
-Ruby scripts can connect blocks to their own generated signals. For example, on an Area2D configured to detect just the player:
+Ruby scripts can connect blocks to their own generated signals. The hazard can call the player directly:
 
 ```ruby
-class Pickup < Godot::Area2D
+class Hazard < Godot::Area2D
+  export :restart_from_start, default: false
+
   def _ready
-    body_entered.connect { |body| queue_free }
+    body_entered.connect do |body|
+      body.respawn(restart_from_start) if body.is_a?(PlatformPlayer)
+    end
   end
 end
 ```
 
-The bridge accepts zero arguments or one Node2D or Area2D argument, delivered as a Node2D reference. Use `body.ruby_script` to access its attached Ruby object. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
+Signal arguments, `get_node_2d(path)` and `spawn_scene(...)` return the existing Ruby script instance when one is attached. For example, `get_node_2d("Player").speed = 180.0` changes the live player's exported property. Nodes without a Ruby attachment get a native `Godot::Node2D` wrapper. Fresh lookups reflect script changes. The generic `get_node(path)` helper still returns a path-based Node reference.
+
+The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
 
 ## Binding coverage
 

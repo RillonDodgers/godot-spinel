@@ -31,9 +31,10 @@ static const char *as_utf8(const String &s) {
     return result_text.get_data();
 }
 
-static Node *lookup(const char *path) {
-    auto *tree = Object::cast_to<SceneTree>(current);
-    Node *root = tree ? tree->get_root() : Object::cast_to<Node>(current);
+static Node *lookup(uint64_t root_id, const char *path) {
+    Object *owner = ObjectDB::get_instance(root_id);
+    auto *tree = Object::cast_to<SceneTree>(owner);
+    Node *root = tree ? tree->get_root() : Object::cast_to<Node>(owner);
     return root ? root->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
 }
 
@@ -41,8 +42,8 @@ extern "C" uint64_t gs_current_id() {
     ERR_FAIL_NULL_V(current, 0);
     return current->get_instance_id();
 }
-extern "C" uint64_t gs_node2d_id(const char *path) {
-    auto *node = Object::cast_to<Node2D>(lookup(path));
+extern "C" uint64_t gs_node2d_id(uint64_t root_id, const char *path) {
+    auto *node = Object::cast_to<Node2D>(lookup(root_id, path));
     ERR_FAIL_NULL_V(node, 0);
     return node->get_instance_id();
 }
@@ -73,32 +74,32 @@ extern "C" uint64_t gs_spawn_scene(uint64_t parent_id, const char *path, const c
     return id;
 }
 
-extern "C" void gs_set_text(const char *path, const char *value) {
-    Label *label = Object::cast_to<Label>(lookup(path));
+extern "C" void gs_set_text(uint64_t root_id, const char *path, const char *value) {
+    Label *label = Object::cast_to<Label>(lookup(root_id, path));
     ERR_FAIL_NULL_MSG(label, "Ruby expected a Label at " + String::utf8(path));
     label->set_text(String::utf8(value));
 }
-extern "C" const char *gs_get_text(const char *path) {
-    auto *label = Object::cast_to<Label>(lookup(path));
+extern "C" const char *gs_get_text(uint64_t root_id, const char *path) {
+    auto *label = Object::cast_to<Label>(lookup(root_id, path));
     return label ? as_utf8(label->get_text()) : "";
 }
-extern "C" const char *gs_script_path(const char *path) {
-    Node *node = lookup(path);
+extern "C" const char *gs_script_path(uint64_t root_id, const char *path) {
+    Node *node = lookup(root_id, path);
     ERR_FAIL_NULL_V(node, "");
     Ref<Script> script = node->get_script();
     return script.is_valid() ? as_utf8(script->get_path()) : "";
 }
-extern "C" const char *gs_node_class(const char *path) {
-    Node *node = lookup(path);
+extern "C" const char *gs_node_class(uint64_t root_id, const char *path) {
+    Node *node = lookup(root_id, path);
     return node ? as_utf8(node->get_class()) : "";
 }
-extern "C" void gs_set_process(const char *path, int enabled) {
-    Node *node = lookup(path);
+extern "C" void gs_set_process(uint64_t root_id, const char *path, int enabled) {
+    Node *node = lookup(root_id, path);
     ERR_FAIL_NULL(node);
     node->set_process(enabled != 0);
 }
-extern "C" void gs_set_script(const char *path, const char *resource) {
-    Node *node = lookup(path);
+extern "C" void gs_set_script(uint64_t root_id, const char *path, const char *resource) {
+    Node *node = lookup(root_id, path);
     ERR_FAIL_NULL(node);
     if (!*resource) {
         node->set_script(Variant());

@@ -14,7 +14,7 @@ alias and begin break case class def defined do else elsif end ensure false for 
 in module next nil not or redo rescue retry return self super then true undef
 unless until when while yield initialize clone dup inspect send method methods
 object_id hash freeze display extend public_send raise puts print require to_s
-text script_path class_name set_process set_script get_node_2d get_node add_scene quit queue_free spawn_scene ruby_script
+text script_path class_name set_process set_script get_node_2d get_node add_scene quit queue_free spawn_scene
 """.split())
 
 
@@ -271,7 +271,8 @@ def generate(api, update):
         emitted.add(owner)
         ruby.append(f"  class {owner}" + (f" < {parent}" if parent else ""))
         if owner == "CanvasItem":
-            ruby.extend(["    def __bind(id)", "      @native_id = id", "      @connections = []", "      self", "    end"])
+            ruby.extend(["    def __bind(id)", "      @native_id = id", '      @path = "."',
+                         "      @connections = []", "      self", "    end"])
         if owner in TARGETS:
             header = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", owner)
             header = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", header)

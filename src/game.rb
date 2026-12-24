@@ -1,18 +1,24 @@
 module Godot
-  ffi_func :gs_set_text, [:str, :str], :void
-  ffi_func :gs_get_text, [:str], :str
+  ffi_func :gs_set_text, [:uint64, :str, :str], :void
+  ffi_func :gs_get_text, [:uint64, :str], :str
   ffi_func :gs_add_scene, [:str, :str], :int
-  ffi_func :gs_script_path, [:str], :str
-  ffi_func :gs_node_class, [:str], :str
-  ffi_func :gs_set_process, [:str, :int], :void
-  ffi_func :gs_set_script, [:str, :str], :void
+  ffi_func :gs_script_path, [:uint64, :str], :str
+  ffi_func :gs_node_class, [:uint64, :str], :str
+  ffi_func :gs_set_process, [:uint64, :str, :int], :void
+  ffi_func :gs_set_script, [:uint64, :str, :str], :void
   ffi_func :gs_quit, [:int], :void
 
-  ffi_func :gs_node2d_id, [:str], :uint64
+  ffi_func :gs_node2d_id, [:uint64, :str], :uint64
 
   ffi_func :gs_connect, [:uint64, :str, :int, :int], :int
   ffi_func :gs_queue_free, [:uint64], :void
   ffi_func :gs_spawn_scene, [:uint64, :str, :str, :double, :double], :uint64
+
+  # Only attachments have identity in the registry. Never rebind an existing
+  # script, which would reset its signal connections and other per-node state.
+  def self.resolve_node_2d(id)
+    $node_scripts[id] || Godot::Node2D.new.__bind(id)
+  end
 
   class BlockSignal
     def initialize(owner, name, arity, connections)
@@ -42,7 +48,7 @@ module Godot
       if @arity == 0
         count.times { |i| @handlers[i].call }
       else
-        node = Godot::Node2D.new.__bind(argument)
+        node = Godot.resolve_node_2d(argument)
         count.times { |i| @handlers[i].call(node) }
       end
     end
@@ -66,10 +72,6 @@ module Godot
       @connections[token].dispatch(argument)
     end
 
-    def ruby_script
-      $node_scripts[@native_id]
-    end
-
     def queue_free
       Godot.gs_queue_free(@native_id)
     end
@@ -77,55 +79,56 @@ module Godot
     def spawn_scene(path, name, x, y)
       id = Godot.gs_spawn_scene(@native_id, path, name, x, y)
       raise "Could not spawn #{path}" if id == 0
-      Godot::Node2D.new.__bind(id)
+      Godot.resolve_node_2d(id)
     end
   end
 
   class Node
-    def initialize(path = ".")
+    def initialize(path = ".", root = nil)
+      @native_id = root
       @path = path
     end
 
     def text=(value)
-      Godot.gs_set_text(@path, value)
+      Godot.gs_set_text(@native_id || Godot.gs_current_id, @path, value)
     end
 
     def text
-      Godot.gs_get_text(@path)
+      Godot.gs_get_text(@native_id || Godot.gs_current_id, @path)
     end
 
     def script_path
-      Godot.gs_script_path(@path)
+      Godot.gs_script_path(@native_id || Godot.gs_current_id, @path)
     end
 
     def class_name
-      Godot.gs_node_class(@path)
+      Godot.gs_node_class(@native_id || Godot.gs_current_id, @path)
     end
 
     def set_process(enabled)
-      Godot.gs_set_process(@path, enabled ? 1 : 0)
+      Godot.gs_set_process(@native_id || Godot.gs_current_id, @path, enabled ? 1 : 0)
     end
 
     def set_script(path)
-      Godot.gs_set_script(@path, path)
+      Godot.gs_set_script(@native_id || Godot.gs_current_id, @path, path)
     end
 
     def get_node_2d(path)
-      Godot::Node2D.new(path).__bind(Godot.gs_node2d_id(path))
+      Godot.resolve_node_2d(Godot.gs_node2d_id(@native_id || Godot.gs_current_id, path))
     end
 
     def get_node(path)
-      Node.new(path)
+      Node.new(path, @native_id || Godot.gs_current_id)
     end
   end
 
   class SceneTree
     def get_node_2d(path)
-      Godot::Node2D.new(path).__bind(Godot.gs_node2d_id(path))
+      Godot.resolve_node_2d(Godot.gs_node2d_id(Godot.gs_current_id, path))
     end
 
     def get_node(path)
-      Node.new(path)
+      Node.new(path, Godot.gs_current_id)
     end
 
     def add_scene(path, name)
