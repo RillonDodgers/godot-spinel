@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from selection import profile
 from bindings import BASES, RESERVED, generate_bindings
 from exports import DECLARATION, parse_exports
 
@@ -115,14 +116,19 @@ def update(path, text):
 def binding_metadata():
     # Binding discovery depends on the engine API and generator, not gameplay.
     cache = Path("build/binding-names.json")
-    outputs = [cache, Path("build/bindings.rbs"), Path("build/spinel.rbs"),
+    outputs = [cache, Path("build/profile.json"), Path("build/bindings.rbs"), Path("build/spinel.rbs"),
                Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
-    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path("src/binding_rbs.py"), Path(__file__),
+    inputs = [Path("src/selection.py"), Path("src/candidates.py"), Path("build/extension_api.json"),
+              Path("src/bindings.py"), Path("src/binding_rbs.py"), Path(__file__),
               Path(".rufo"), Path(".clang-format"), Path("mise.toml")]
     if all(p.exists() for p in outputs) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
-        return json.loads(cache.read_text())
+        data = json.loads(cache.read_text())
+        if data.get("profile") == profile():
+            return data["reserved"]
+    # A failed profile switch must never leave an old cache key over mixed outputs.
+    cache.unlink(missing_ok=True)
     reserved = {name: sorted(names) for name, names in generate_bindings(update).items()}
-    cache.write_text(json.dumps(reserved, sort_keys=True))
+    cache.write_text(json.dumps(dict(profile=profile(), reserved=reserved), sort_keys=True))
     return reserved
 
 
@@ -181,7 +187,9 @@ class Script:
         return f'    {{"res://{self.path}", "{self.base}", "{self.start}", {flags}, {declarations}}},'
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--coverage"]:
+    if sys.argv[1:] == ["--profile"]:
+        binding_metadata()
+    elif sys.argv[1:] == ["--coverage"]:
         from api_coverage import coverage
         summary, report = coverage(json.loads(Path("build/extension_api.json").read_text()))
         update("build/coverage.txt", report)

@@ -4,6 +4,11 @@ from unittest.mock import patch
 from src import api_coverage, bindings
 
 
+def sample_coverage(api):
+    names = [c["name"] for c in api["classes"] if c["name"] in ("Node2D", "Area2D")]
+    return api_coverage.coverage(api, bindings.Selection(api, required=names))
+
+
 def method(name, args=(), result="void", **flags):
     return dict(name=name, arguments=[dict(name=f"a{i}", type=t) for i, t in enumerate(args)],
                 return_value=dict(type=result), **flags)
@@ -17,8 +22,8 @@ def generate(methods, properties, singletons=()):
     files = {}
     types = {k: v for k, v in bindings.TYPES.items() if not v.fields or k == "Vector2"}
     api = dict(classes=classes, builtin_classes=[vector], singletons=singletons)
-    with patch.multiple(bindings, TARGETS=("Node2D",), BASES=("Control",), TYPES=types):
-        bindings.BindingGenerator(api).main(files.__setitem__)
+    with patch.multiple(bindings, BASES=("Control",), TYPES=types):
+        bindings.BindingGenerator(api, bindings.Selection(api, required=("Node2D",))).main(files.__setitem__)
     return files["build/bindings.rb"], files["build/bindings.inc"], files["build/bindings-skipped.txt"]
 
 
@@ -56,7 +61,8 @@ class BindingsTest(unittest.TestCase):
                    dict(name="BaseButton", inherits="Control"), dict(name="Button", inherits="BaseButton"),
                    dict(name="Timer", inherits="Node")]
         generator = bindings.BindingGenerator(dict(classes=classes, builtin_classes=[]))
-        with patch.multiple(bindings, BASES=("SceneTree",), TARGETS=tuple(bindings.CHILD_LOOKUPS), TYPES={}):
+        with patch.multiple(bindings, BASES=("SceneTree",), TYPES={}):
+            generator.selection = bindings.Selection(generator.api, required=bindings.CHILD_LOOKUPS)
             generator.load_api()
             generator.discover_bindings()
             generator.generate_ruby()
@@ -193,8 +199,8 @@ class BindingsTest(unittest.TestCase):
     def test_coverage_separates_eligible_and_enabled(self):
         classes = [dict(name="Node2D", methods=[method("rotate", ["float"])]),
                    dict(name="Other", methods=[method("run"), method("bad", result="Variant")])]
-        summary, report = api_coverage.coverage(dict(classes=classes))
-        self.assertEqual((summary, report), api_coverage.coverage(dict(classes=classes[::-1])))
+        summary, report = sample_coverage(dict(classes=classes))
+        self.assertEqual((summary, report), sample_coverage(dict(classes=classes[::-1])))
         self.assertRegex(summary, r"methods\s+2\s+3\s+1")
         self.assertIn("Other.bad (method): unsupported return Variant", report)
         self.assertIn("- Variant", report)
@@ -209,6 +215,6 @@ class BindingsTest(unittest.TestCase):
         signals, skipped = bindings.discover_signals(cls, {"move"}, {"position"})
         self.assertEqual(signals, {"hidden": 0, "body_entered": 1, "area_entered": 1})
         self.assertEqual(len(skipped), 5)
-        summary, report = api_coverage.coverage(dict(classes=[cls]))
+        summary, report = sample_coverage(dict(classes=[cls]))
         self.assertRegex(summary, r"signals\s+5\s+8\s+5")
         self.assertIn("Area2D.event (signal): unsupported signal arguments InputEvent", report)

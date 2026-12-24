@@ -171,7 +171,7 @@ The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blo
 
 ## Binding coverage
 
-The [coverage report](docs/roadmap.md) tracks 18 classes, including Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
+The [coverage report](docs/roadmap.md) tracks 18 classes in the default demo and 93 in the optional expanded build. Both include Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
 
 Enums and flags have scoped integer constants. Combine flags with `|`.
 
@@ -187,7 +187,27 @@ The build writes the full generated declarations to `build/bindings.rbs`. Spinel
 
 Run `./build.sh --coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
 
-To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `src/profile.json` includes it or a subclass. Singleton methods are generated as class methods, for example `Godot::Input.get_axis("ui_left", "ui_right")`. New attachable bases also need lifecycle and editor support.
+### Choose a binding profile
+
+The default `demo` keeps the small build. Use `ui` for Range, ProgressBar and ColorRect, `probe` to add Polygon2D and RayCast2D, or `expanded` for the larger UI, 2D and singleton batches. From the same shell, run
+
+```sh
+export SPINEL_PROFILE=expanded
+./build.sh --coverage
+./build.sh
+mise exec -- godot --editor --path demo
+```
+
+The editor inherits the profile for Play, reload and export. Close Godot before switching profiles because the native bridge changes. Remove uses of optional APIs, run `unset SPINEL_PROFILE` and rebuild to return to the demo. Profiles share the installed library paths.
+
+```ruby
+get_progress_bar("HUD/Health").value = 75.0
+get_color_rect("HUD/Fill").color = Godot::Color.new(1, 0, 0, 1)
+get_ray_cast_2d("Ray").force_raycast_update
+Godot::InputMap.has_action("ui_left")
+```
+
+Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [measured costs and exclusions](docs/roadmap.md#expanded-build-results).
 
 ## Performance on Apple Silicon
 
@@ -199,6 +219,8 @@ After the first build and macOS template setup, run `python3 -B benchmarks/run.p
 python3 -B -m unittest discover -s tests
 ./build.sh
 python3 -B tests/check_rbs.py  # requires the Ruby rbs gem and CLI
+python3 -B tests/check_families.py  # five-class probe, removal and cache checks
+SPINEL_PROFILE=expanded python3 -B tests/check_families.py
 python3 -B tests/check_exports.py
 python3 -B tests/check_iteration.py
 python3 -B tests/check_reload.py

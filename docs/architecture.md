@@ -4,17 +4,24 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 
 ## Generation and build
 
-`build.sh` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build compiles the subset of godot-cpp selected by `src/profile.json`.
+`build.sh` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
 
 | Source | Responsibility | Generated files under `build/` |
 | --- | --- | --- |
+| `src/selection.py`, `src/candidates.py` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
 | `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt` |
 | `src/binding_rbs.py` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
 | `src/api_coverage.py` | Apply discovery rules across the entire API with `./build.sh --coverage` | `coverage.txt` |
 | `src/generate.py` | Discover scripts and generate lifecycle dispatch | `entry.rb`, `scripts.inc` |
 | `src/exports.py` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
-`TARGETS` selects classes with generated members. `BASES` selects script bases independently. Discovery and emission share the conversions in `TYPES`. Properties reuse validated accessor methods. Generated calls resolve a non-owning instance ID and check its native type. Vector2 arguments cross as two numbers. Ruby copies returned values immediately from a reusable buffer.
+`SPINEL_PROFILE` selects a named set of families in `src/selection.py`. The resolver expands descendant selectors in sorted order and includes intermediate node classes so inherited methods are callable. The 18 demo targets retain their original nine typed helpers. Added scene classes get path lookups on Node and SceneTree. Singleton receivers get class methods. `BASES` remains the lifecycle allowlist.
+
+The generator reserves the selected helper names in discovery and Inspector validation. For example, expanded builds reserve `get_line_edit(path)` even on SpinBox. Native dependencies include the permanent bridge, class ancestors and owners of enums used by emitted signatures. The profile includes native-only dependencies without exposing their methods in Ruby. Coverage uses the same resolution without running the formatters or compiler.
+
+The binding cache records the selected profile. The build compares generated JSON with the profile used by each debug or release archive and the currently generated godot-cpp headers. Switching profiles invalidates the affected outputs. The watch path rejects bridge changes. Restart the editor when changing selections.
+
+Discovery and emission share the conversions in `TYPES`. Properties reuse validated accessor methods. Generated calls resolve a non-owning instance ID and check its native type. Vector2 arguments cross as two numbers. Ruby copies returned values immediately from a reusable buffer.
 
 Enums and flags retain their declared names through discovery. The native wrappers convert signed 64-bit values to the exact C++ enum or `BitField<T>`. A property declared as int may use a named getter when its setter agrees. Inherited getters must be enabled and visible. Rect2 and Transform2D cross as four and six scalar components respectively. Their Ruby constructors copy each Vector2.
 

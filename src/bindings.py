@@ -7,26 +7,14 @@ import subprocess
 
 if __package__:
     from .binding_rbs import render
+    from .selection import BASES, DEMO_LOOKUPS, RETAINED, PROFILES, Selection, profile
+    from .candidates import lookup, header
 else:
     from binding_rbs import render
+    from selection import BASES, DEMO_LOOKUPS, RETAINED, PROFILES, Selection, profile
+    from candidates import lookup, header
 
-CHILD_LOOKUPS = {
-    "Node2D": "get_node_2d",
-    "Control": "get_control",
-    "Label": "get_label",
-    "Camera2D": "get_camera_2d",
-    "Sprite2D": "get_sprite_2d",
-    "AnimatedSprite2D": "get_animated_sprite_2d",
-    "BaseButton": "get_base_button",
-    "Button": "get_button",
-    "Timer": "get_timer",
-}
-BASES = (*CHILD_LOOKUPS, "CharacterBody2D", "Area2D", "SceneTree")
-TARGETS = ("CanvasItem", "Node2D", "CollisionObject2D", "PhysicsBody2D",
-           "CharacterBody2D", "Area2D", "Control", "Label", "Camera2D", "Sprite2D",
-           "AnimatedSprite2D", "BaseButton", "Button", "Timer", "Input", "Engine",
-           "KinematicCollision2D", "Texture2D")
-
+CHILD_LOOKUPS = {name: lookup(name) for name in DEMO_LOOKUPS}
 # Ruby keywords, core object operations and handwritten helpers in game.rb.
 RESERVED = set("""
 alias and begin break case class def defined do else elsif end ensure false for if
@@ -72,7 +60,6 @@ class Conversion:
 
 
 BORROWED = ("Node", "Control")
-RETAINED = ("KinematicCollision2D", "Texture2D")
 REFERENCES = BORROWED + RETAINED
 
 TYPES = {
@@ -142,7 +129,8 @@ def format_source(lines, *command):
 
 
 class BindingGenerator:
-    def __init__(self, api):
+    def __init__(self, api, selection=None):
+        self.selection = selection
         self.api = api
         self.bindings = {}
         self.report = []
@@ -156,13 +144,14 @@ class BindingGenerator:
         self.write_files(update)
 
     def load_api(self):
+        self.selection = self.selection or Selection(self.api, PROFILES[profile()])
         self.enums = named_types(self.api)
         self.classes = index(self.api["classes"])
         self.builtins = index(self.api["builtin_classes"])
         self.singletons = {entry["type"] for entry in self.api.get("singletons", [])}
 
     def discover_bindings(self):
-        for owner in BASES + TARGETS:
+        for owner in [*BASES, *self.selection.targets]:
             self.discover_class(owner)
 
     def discover_class(self, owner):
@@ -174,12 +163,16 @@ class BindingGenerator:
             self.discover_class(parent)
         singleton = owner in self.singletons
         methods, properties, signals = {}, {}, {}
-        if owner in TARGETS:
-            methods, properties, skipped = discover(cls, self.enums, self.classes, TARGETS)
+        if owner in self.selection.targets:
+            lookups = self.selection.lookups.values()
+            methods, properties, skipped = discover(cls, self.enums, self.classes, self.selection.targets, lookups)
+            self.selection.dependencies(methods)
             self.report.extend(skipped)
-            if not singleton:
-                signals, skipped = discover_signals(cls, methods, properties)
-                self.report.extend(skipped)
+            signals, skipped = discover_signals(cls, methods, properties, lookups)
+            if singleton:
+                skipped.extend(singleton_exclusions(owner, signals))
+                signals = {}
+            self.report.extend(skipped)
         wrappers = [MethodBinding(owner, name, sig, singleton) for name, sig in methods.items()]
         self.bindings[owner] = ClassBinding(parent, singleton, wrappers, properties, signals)
 
@@ -237,7 +230,7 @@ class BindingGenerator:
 
     def emit_child_lookups(self, owner):
         root = 'Godot.gs_current_id, "."' if owner == "SceneTree" else '@native_id || Godot.gs_current_id, @path || "."'
-        for target, name in CHILD_LOOKUPS.items():
+        for target, name in self.selection.lookups.items():
             if target not in self.bindings or self.bindings[target].singleton:
                 continue
             # An attached script may declare a less specific base than its native node.
@@ -261,19 +254,11 @@ class BindingGenerator:
 
     def generate_cpp(self):
         self.cpp = []
-        for name in self.bindings:
-            if name in TARGETS:
-                self.include_header(name)
-        for owner, binding in self.bindings.items():
-            if owner in TARGETS:
-                for method in binding.methods:
-                    method.emit_cpp(self.cpp)
-
-    def include_header(self, owner):
-        header = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", owner)
-        header = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", header)
-        header = header.replace("2_D", "2D").replace("3_D", "3D").lower()
-        self.cpp.append(f"#include <godot_cpp/classes/{header}.hpp>")
+        for name in sorted(self.selection.headers):
+            self.cpp.append(f"#include <godot_cpp/classes/{header(name)}>")
+        for binding in self.bindings.values():
+            for method in binding.methods:
+                method.emit_cpp(self.cpp)
 
     def format_sources(self):
         self.ruby_source = format_source(self.ffi + self.ruby, "rufo", "--simple-exit")
@@ -284,14 +269,14 @@ class BindingGenerator:
         update("build/bindings-skipped.txt", "".join(line + "\n" for line in self.report))
         update("build/bindings.rb", self.ruby_source)
         update("build/bindings.inc", self.cpp_source)
-        metadata = (self.bindings, TYPES, CHILD_LOOKUPS, REFERENCES, self.used_enums)
+        metadata = (self.bindings, TYPES, self.selection.lookups, REFERENCES, self.used_enums)
         update("build/bindings.rbs", render(*metadata))
         update("build/spinel.rbs", render(*metadata, pins=True))
 
     def reserved_names(self):
         reserved = {}
         for base in BASES:
-            names = {"export"}
+            names = {"export", *self.selection.lookups.values()}
             owner = base
             while owner:
                 cls = self.classes[owner]
@@ -317,10 +302,10 @@ def index(items):
     return {item["name"]: item for item in items}
 
 
-def name_error(name):
+def name_error(name, lookups=()):
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
         return "non-public or invalid name"
-    if name in RESERVED:
+    if name in RESERVED or name in lookups:
         return "reserved Ruby or helper name"
 
 
@@ -361,7 +346,7 @@ def property_error(prop, methods):
         return "name conflicts with method"
 
 
-def discover(cls, enums=(), classes=None, enabled=None):
+def discover(cls, enums=(), classes=None, enabled=None, lookups=()):
     methods, properties, skipped = {}, {}, []
     for method in sorted(cls.get("methods", []), key=lambda m: m["name"]):
         name = method["name"]
@@ -369,7 +354,7 @@ def discover(cls, enums=(), classes=None, enabled=None):
         signature = Signature(tuple(a["type"] for a in args),
                               method.get("return_value", {"type": "void"})["type"],
                               tuple(a["default_value"] for a in args if "default_value" in a))
-        reason = name_error(name) or method_error(method, signature, enums)
+        reason = name_error(name, lookups) or method_error(method, signature, enums)
         if name in methods:
             reason = "duplicate method"
         if reason:
@@ -383,13 +368,13 @@ def discover(cls, enums=(), classes=None, enabled=None):
     while classes and parent in classes:
         ancestor = classes[parent]
         if enabled is None or parent in enabled:
-            inherited, _, _ = discover(ancestor, enums)
+            inherited, _, _ = discover(ancestor, enums, lookups=lookups)
             accessors.update((name, sig) for name, sig in inherited.items() if name not in seen)
         seen.update(m["name"] for m in ancestor.get("methods", []))
         parent = ancestor.get("inherits")
     for prop in sorted(cls.get("properties", []), key=lambda p: p["name"]):
         name = prop["name"]
-        reason = name_error(name) or property_error(prop, accessors)
+        reason = name_error(name, lookups) or property_error(prop, accessors)
         if name in properties:
             reason = "duplicate property"
         if reason:
@@ -399,12 +384,12 @@ def discover(cls, enums=(), classes=None, enabled=None):
     return methods, properties, skipped
 
 
-def discover_signals(cls, methods, properties):
+def discover_signals(cls, methods, properties, lookups=()):
     signals, skipped = {}, []
     for signal in sorted(cls.get("signals", []), key=lambda item: item["name"]):
         name = signal["name"]
         args = tuple(arg["type"] for arg in signal.get("arguments", []))
-        reason = name_error(name)
+        reason = name_error(name, lookups)
         if name in methods or name in properties or name in signals:
             reason = "name conflicts with another member"
         elif args not in ((), ("Node2D",), ("Area2D",)):
@@ -414,6 +399,11 @@ def discover_signals(cls, methods, properties):
         else:
             signals[name] = len(args)
     return signals, skipped
+
+
+def singleton_exclusions(owner, signals):
+    return [f"{owner}.{name} (signal): singleton has no attachment owner" for name in signals]
+
 
 class MethodBinding:
     def __init__(self, owner, name, signature, singleton):
@@ -562,4 +552,5 @@ def generate_bindings(update):
     api = json.loads(Path("build/extension_api.json").read_text())
     generator = BindingGenerator(api)
     generator.main(update)
+    update("build/profile.json", json.dumps(generator.selection.native(), indent=2) + "\n")
     return generator.reserved_names()

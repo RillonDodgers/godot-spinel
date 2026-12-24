@@ -63,9 +63,15 @@ if [[ "$actual" != "$revision" ]]; then
     echo "Expected godot-cpp $revision in $cpp" >&2
     exit 1
 fi
-if [[ ! -f "$archive" || src/profile.json -nt "$archive" ]]; then
+python3 -S -B src/generate.py --profile
+# Debug and release share generated headers but have separate archives.
+profile="$PWD/build/profile.json"
+if [[ ! -f "$archive" ]] || ! cmp -s "$profile" "$archive.profile" || ! cmp -s "$profile" "$cpp/.active-profile"; then
+    rm -f "$cpp/.active-profile"
     (cd "$cpp"; mise x uv@0.14.0 -- uvx --from scons==4.11.1 scons -j8 \
-        arch="$arch" api_version=4.8 build_profile=../../src/profile.json target="$configuration")
+        arch="$arch" api_version=4.8 build_profile="$profile" target="$configuration")
+    cp "$profile" "$archive.profile"
+    cp "$profile" "$cpp/.active-profile"
 fi
 rt="$PWD/build/runtime"
 if [[ ! -f "$rt/lib/libspinel_rt_pic.a" ]]; then
