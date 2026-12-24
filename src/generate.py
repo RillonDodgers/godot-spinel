@@ -1,18 +1,32 @@
 """Generate Spinel dispatch and matching Godot callback metadata."""
 from hashlib import sha256
+import json
 from pathlib import Path
 import re
 import sys
 from bindings import BASES, RESERVED, generate_bindings
-from exports import parse_exports
+from exports import DECLARATION, parse_exports
+
 
 def update(path, text):
     file = Path(path)
     if not file.exists() or file.read_text() != text:
         file.write_text(text)
 
+def binding_metadata():
+    # Binding discovery depends on the engine API and generator, not gameplay.
+    cache = Path("build/binding-names.json")
+    outputs = [cache, Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
+    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path(__file__)]
+    if all(p.exists() for p in outputs) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
+        return json.loads(cache.read_text())
+    reserved = {name: sorted(names) for name, names in generate_bindings(update).items()}
+    cache.write_text(json.dumps(reserved, sort_keys=True))
+    return reserved
+
+
 def generate():
-    reserved = generate_bindings(update)
+    reserved = binding_metadata()
     scripts = []
     sources = sha256()
     for file in sorted(Path("demo").rglob("*.rb")):
@@ -34,7 +48,7 @@ def generate():
             sys.exit(f"{file}: duplicate class {name}")
         methods = set(re.findall(r"^\s*def\s+(_\w+)\b", source, re.M))
         try:
-            exports = parse_exports(source, file, RESERVED | reserved[base])
+            exports = parse_exports(source, file, RESERVED.union(reserved[base]))
         except ValueError as error:
             sys.exit(str(error))
         if exports and base == "SceneTree":
@@ -56,7 +70,7 @@ def generate():
               "  def self.dispatch(index, id, event, delta, token, argument)", "    case index"]
     if not scripts:
         lines.append("    when -1 then nil")
-    table = ["static const ScriptInfo scripts[] = {"]
+    table = ['#include "scripts.h"', 'const ScriptInfo scripts[] = {']
     for i, (path, name, base, methods, exports) in enumerate(scripts):
         start = "_initialize" if base == "SceneTree" else "_ready"
         slot = f"$instances_{i}[id]"
@@ -75,17 +89,23 @@ def generate():
         if "_physics_process" in methods:
             lines.append(f"      when 4 then {slot}._physics_process(delta)")
         lines.append("      end")
-        defaults = ", ".join(prop.cpp() for prop in exports)
-        factory = f"[]() {{ return std::vector<Export>{{{defaults}}}; }}" if exports else "nullptr"
-        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, {int("_process" in methods)}, {int("_physics_process" in methods)}, {factory}}},')
+        declarations = json.dumps("\n".join(prop.declaration for prop in exports), ensure_ascii=False)
+        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, '
+                     f'{int("_process" in methods)}, {int("_physics_process" in methods)}, {declarations}}},')
     counts = " + ".join(f"$instances_{i}.length" for i in range(len(scripts)))
     lines += ["    end", "    0", "  end", "  def self.instance_count", "    " + (counts or "0"), "  end", "end"]
     update("build/entry.rb", "\n".join(lines) + "\n")
-    update("build/scripts.inc", "\n".join(table + ["};", ""]))
+    update("build/scripts.cpp", "\n".join(table + ["};", f"const unsigned script_count = {len(scripts)};", ""]))
+    # Keep editor validation in sync with inherited Godot names and Ruby helpers.
+    rules = [f"static const char *export_pattern = {json.dumps(DECLARATION)};",
+             "static const struct { const char *base, *names; } export_reserved[] = {"]
+    for base in BASES:
+        names = " ".join(sorted(RESERVED.union(reserved[base])))
+        rules.append(f'    {{"{base}", {json.dumps(" " + names + " ")} }},')
+    update("build/export_rules.inc", "\n".join(rules + ["};", ""]))
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--coverage"]:
-        import json
         from api_coverage import coverage
         summary, report = coverage(json.loads(Path("build/extension_api.json").read_text()))
         update("build/coverage.txt", report)

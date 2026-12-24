@@ -1,8 +1,11 @@
 """Parse literal Ruby export declarations and emit typed property accessors."""
 from dataclasses import dataclass
-import json
 import math
 import re
+
+
+# Shared with the editor's ECMAScript regex. Keep capture groups stable.
+DECLARATION = r'''\s*export\s+:([a-z][a-z0-9_]*)\s*,\s*default:\s*(true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+(?:[eE][+-]?[0-9]+)?)?|"[^"\\]*"|'[^'\\]*')\s*(?:#.*)?'''
 
 
 @dataclass(frozen=True)
@@ -11,13 +14,9 @@ class Export:
     kind: str
     default: str
 
-    def cpp(self):
-        value = self.default
-        if self.kind == "int":
-            value = "INT64_MIN" if value == str(-(2**63)) else f"int64_t({value})"
-        elif self.kind == "string":
-            value = f"String::utf8({value})"
-        return f'{{"{self.name}", {value}}}'
+    @property
+    def declaration(self):
+        return f"export :{self.name}, default: {self.default}"
 
     def accessors(self, script, slot):
         args = f"@native_id || Godot.gs_current_id, {script}, {slot}"
@@ -29,15 +28,18 @@ class Export:
                 f"    Godot.gs_set_export_{self.kind}({args}, {value})", "  end"]
 
 
-def literal(value):
+def literal_kind(value):
+    # DECLARATION has already checked the spelling of the literal.
     if value in ("true", "false"):
-        return "bool", value
-    if re.fullmatch(r"-?(0|[1-9][0-9]*)", value) and -(2**63) <= int(value) < 2**63:
-        return "int", str(int(value))
-    if re.fullmatch(r"-?(0|[1-9][0-9]*)\.[0-9]+([eE][+-]?[0-9]+)?", value) and math.isfinite(float(value)):
-        return "float", repr(float(value))
-    if re.fullmatch(r'''("[^"\\]*"|'[^'\\]*')''', value) and "#{" not in value:
-        return "string", json.dumps(value[1:-1], ensure_ascii=False)
+        return "bool"
+    if value[0] in ("'", '"'):
+        if "#{" not in value:
+            return "string"
+    elif "." in value:
+        if math.isfinite(float(value)):
+            return "float"
+    elif -(2**63) <= int(value) < 2**63:
+        return "int"
     raise ValueError("expected a literal float, integer, boolean or plain quoted string")
 
 
@@ -48,7 +50,7 @@ def parse_exports(source, path, reserved):
     for number, line in enumerate(source.splitlines(), 1):
         if not re.match(r"^\s*export\b", line):
             continue
-        match = re.fullmatch(r'''\s*export\s+:([a-z][a-z0-9_]*)\s*,\s*default:\s*("[^"]*"|'[^']*'|[^#\s]+)\s*(?:#.*)?''', line)
+        match = re.fullmatch(DECLARATION, line)
         location = f"{path}:{number}"
         if not match:
             raise ValueError(f"{location}: expected export :name, default: literal")
@@ -56,7 +58,7 @@ def parse_exports(source, path, reserved):
         if name in used:
             raise ValueError(f"{location}: duplicate or reserved export '{name}'")
         try:
-            result.append(Export(name, *literal(value)))
+            result.append(Export(name, literal_kind(value), value))
         except ValueError as error:
             raise ValueError(f"{location}: {error}") from error
         used.add(name)

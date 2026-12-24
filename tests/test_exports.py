@@ -15,7 +15,7 @@ class ExportTest(unittest.TestCase):
 """, "player.rb", set())
         self.assertEqual([p.kind for p in props], ["float", "int", "bool", "string", "string"])
         self.assertEqual(props[3].default, '"Coins # "')
-        self.assertIn(r'Level \"A\"', props[4].cpp())
+        self.assertIn('Level "A"', props[4].declaration)
         self.assertIn("def speed=(value)", "\n".join(props[0].accessors(3, 1)))
 
     def test_duplicate_and_conflicting_exports(self):

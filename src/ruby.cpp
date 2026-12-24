@@ -1,4 +1,9 @@
+#include "scripts.h"
+#include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
+#include <regex>
 #include <vector>
 #include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
@@ -137,30 +142,78 @@ struct Export {
                  PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SCRIPT_VARIABLE), initial(value) {}
 };
 
-struct ScriptInfo {
-    const char *path;
-    const char *base;
-    const char *start;
-    bool has_start;
-    bool processes;
-    bool physics;
-    std::vector<Export> (*make_exports)();
+int ScriptInfo::arity(const StringName &method) const {
+    if (method == StringName("_spinel_signal")) return 2;
+    if (method == StringName("_spinel_notify")) return 1;
+    if (has_start && method == StringName(start)) return 0;
+    if (physics && method == StringName("_physics_process")) return 1;
+    if (processes && method == StringName("_process")) return 1;
+    return -1;
+}
 
-    int arity(const StringName &method) const {
-        if (method == StringName("_spinel_signal")) return 2;
-        if (method == StringName("_spinel_notify")) return 1;
-        if (has_start && method == StringName(start)) return 0;
-        if (physics && method == StringName("_physics_process")) return 1;
-        if (processes && method == StringName("_process")) return 1;
-        return -1;
-    }
-};
-#include "scripts.inc"
 static const ScriptInfo *find_script(const String &path) {
-    for (const auto &script : scripts)
-        if (path == script.path) return &script;
+    for (unsigned i = 0; i < script_count; ++i)
+        if (path == scripts[i].path) return &scripts[i];
     return nullptr;
 }
+
+#include "export_rules.inc"
+
+static String source_base(const String &source) {
+    for (const String &line : source.split("\n")) {
+        String code = line.get_slice("#", 0).strip_edges().replace("\t", " ");
+        if (!code.begins_with("class ")) continue;
+        String base = code.get_slice("<", 1).strip_edges();
+        if (base.begins_with("Godot::")) return base.trim_prefix("Godot::");
+    }
+    return {};
+}
+
+// In the editor read declarations from the current buffer. The game reads
+// only the declarations linked alongside its compiled Ruby dispatch table.
+static int parse_exports(const String &source, std::vector<Export> &items, bool editor = false) {
+    if (!source.contains("export")) return 0;
+    static const std::regex declaration(export_pattern);
+    const char *reserved = "";
+    if (editor) {
+        String base = source_base(source);
+        for (const auto &rule : export_reserved)
+            if (base == rule.base) reserved = rule.names;
+    }
+    int number = 0;
+    for (const String &line : source.split("\n")) {
+        ++number;
+        String text = line.strip_edges();
+        if (text != "export" && !text.begins_with("export ") && !text.begins_with("export\t")) continue;
+        std::string code(text.utf8().get_data());
+        std::smatch match;
+        if (!std::regex_match(code, match, declaration)) return number;
+        std::string name = match[1].str();
+        if (std::strstr(reserved, (" " + name + " ").c_str())) return number;
+        for (const auto &item : items)
+            if (item.property.name == StringName(name.c_str())) return number;
+        String token = String::utf8(match[2].str().c_str());
+        Variant value;
+        if (token == "true" || token == "false") {
+            value = token == "true";
+        } else if (token.begins_with("\"") || token.begins_with("'")) {
+            if (token.contains("#{")) return number;
+            value = token.substr(1, token.length() - 2);
+        } else if (token.contains(".")) {
+            double real = token.to_float();
+            if (!std::isfinite(real)) return number;
+            value = real;
+        } else {
+            int64_t integer;
+            std::string digits = match[2].str();
+            if (std::from_chars(digits.data(), digits.data() + digits.size(), integer).ec != std::errc()) return number;
+            value = integer;
+        }
+        items.emplace_back(name.c_str(), value);
+    }
+    return 0;
+}
+
 static ScriptLanguage *language;
 static PackedStringArray extensions() {
     PackedStringArray result;
@@ -171,21 +224,27 @@ static PackedStringArray extensions() {
 class RubyScript : public ScriptExtension {
     GDCLASS(RubyScript, ScriptExtension)
     String source;
-    // Construct Godot values only after extension initialization. The metadata
-    // stays immutable while this script resource has live instances.
     mutable bool exports_loaded = false;
     mutable std::vector<Export> exports;
     mutable std::vector<GDExtensionPropertyInfo> properties;
+    mutable std::vector<void *> placeholders;
+
+    void update_placeholder(void *placeholder) const {
+        auto list = _get_script_property_list();
+        Dictionary defaults;
+        for (const auto &item : exports) defaults[item.property.name] = item.initial;
+        gdextension_interface::placeholder_script_instance_update(placeholder, list._native_ptr(), defaults._native_ptr());
+    }
 
 protected:
     static void _bind_methods() {}
 public:
     const std::vector<Export> &get_exports() const {
         if (!exports_loaded && !get_path().is_empty()) {
-            const auto *info = find_script(get_path());
             exports_loaded = true;
-            if (info && info->make_exports) {
-                exports = info->make_exports();
+            const auto *info = find_script(get_path());
+            if (info && *info->declarations) {
+                ERR_FAIL_COND_V(parse_exports(String::utf8(info->declarations), exports), exports);
                 for (const auto &item : exports)
                     properties.push_back(item.property._to_gdextension());
             }
@@ -210,23 +269,15 @@ public:
         if (!Engine::get_singleton()->is_editor_hint()) {
             if (const auto *info = find_script(get_path())) return info->base;
         }
-        for (const String &line : source.split("\n")) {
-            String code = line.get_slice("#", 0).strip_edges().replace("\t", " ");
-            if (!code.begins_with("class ")) continue;
-            String base = code.get_slice("<", 1).strip_edges();
-            if (base.begins_with("Godot::")) return base.trim_prefix("Godot::");
-        }
-        return {};
+        return source_base(source);
     }
     ScriptLanguage *_get_language() const override { return language; }
     void *_instance_create(Object *obj) const override;
     void *_placeholder_instance_create(Object *obj) const override {
         auto *placeholder = gdextension_interface::placeholder_script_instance_create(language->_owner, _owner, obj->_owner);
-        if (placeholder && !get_exports().empty()) {
-            auto list = _get_script_property_list();
-            Dictionary defaults;
-            for (const auto &item : exports) defaults[item.property.name] = item.initial;
-            gdextension_interface::placeholder_script_instance_update(placeholder, list._native_ptr(), defaults._native_ptr());
+        if (placeholder) {
+            placeholders.push_back(placeholder);
+            update_placeholder(placeholder);
         }
         return placeholder;
     }
@@ -235,16 +286,26 @@ public:
     }
     bool _has_source_code() const override { return true; }
     String _get_source_code() const override { return source; }
-    void _set_source_code(const String &code) override { source = code; }
+    void _set_source_code(const String &code) override {
+        if (code == source) return;
+        source = code;
+        _update_exports();
+    }
     bool _is_valid() const override { return true; }
     bool _has_method(const StringName &name) const override {
         const auto *info = find_script(get_path());
         return info && info->arity(name) >= 0;
     }
-    Error _reload(bool) override { return OK; }
+    Error _reload(bool) override {
+        _update_exports();
+        return OK;
+    }
     Variant _get_rpc_config() const override { return Dictionary(); }
-    bool _editor_can_reload_from_file() override { return {}; }
-    void _placeholder_erased(void *) override { }
+    bool _editor_can_reload_from_file() override { return true; }
+    void _placeholder_erased(void *placeholder) override {
+        auto it = std::find(placeholders.begin(), placeholders.end(), placeholder);
+        if (it != placeholders.end()) placeholders.erase(it);
+    }
     Ref<Script> _get_base_script() const override { return {}; }
     StringName _get_global_name() const override { return {}; }
     bool _inherits_script(const Ref<Script> &p_script) const override { return {}; }
@@ -267,7 +328,19 @@ public:
         int index = export_index(name);
         return index < 0 ? Variant() : exports[index].initial;
     }
-    void _update_exports() override { }
+    void _update_exports() override {
+        if (!Engine::get_singleton()->is_editor_hint()) return;
+        std::vector<Export> next;
+        if (parse_exports(source, next, true)) return; // Keep valid fields during incomplete edits.
+        bool same = exports_loaded && next.size() == exports.size();
+        for (size_t i = 0; same && i < next.size(); ++i)
+            same = next[i].property.name == exports[i].property.name &&
+                   next[i].property.type == exports[i].property.type && next[i].initial == exports[i].initial;
+        if (same) return;
+        exports_loaded = true;
+        exports = std::move(next);
+        for (void *placeholder : placeholders) update_placeholder(placeholder);
+    }
     TypedArray<Dictionary> _get_script_method_list() const override { return {}; }
     TypedArray<Dictionary> _get_script_property_list() const override {
         TypedArray<Dictionary> list;
@@ -313,9 +386,21 @@ public:
         result.append("' '");
         return result;
     }
-    Dictionary _validate(const String &, const String &, bool, bool, bool, bool) const override {
+    Dictionary _validate(const String &code, const String &path, bool, bool, bool, bool) const override {
         Dictionary result;
-        result["valid"] = true; // Spinel performs syntax checks at build time.
+        std::vector<Export> fields;
+        int line = parse_exports(code, fields, true);
+        result["valid"] = line == 0; // Spinel checks the full Ruby program at build time.
+        if (line) {
+            Dictionary error;
+            error["path"] = path;
+            error["line"] = line;
+            error["column"] = 1;
+            error["message"] = "Invalid, reserved or duplicate export. Expected export :name, default: literal";
+            Array errors;
+            errors.append(error);
+            result["errors"] = errors;
+        }
         return result;
     }
     String _auto_indent_code(const String &code, int32_t, int32_t) const override { return code; }
@@ -362,7 +447,15 @@ public:
     String _debug_parse_stack_level_expression(int32_t, const String &p_expression, int32_t, int32_t) override { return {}; }
     TypedArray<Dictionary> _debug_get_current_stack_info() override { return {}; }
     void _reload_all_scripts() override { }
-    void _reload_scripts(const Array &p_scripts, bool) override { }
+    void _reload_scripts(const Array &changed, bool) override {
+        if (!Engine::get_singleton()->is_editor_hint()) return;
+        for (int i = 0; i < changed.size(); ++i) {
+            Ref<RubyScript> script = changed[i];
+            if (script.is_null()) continue;
+            auto file = FileAccess::open(script->get_path(), FileAccess::READ);
+            if (file.is_valid()) script->_set_source_code(file->get_as_text());
+        }
+    }
     void _reload_tool_script(const Ref<Script> &p_script, bool) override { }
     TypedArray<Dictionary> _get_public_functions() const override { return {}; }
     Dictionary _get_public_constants() const override { return {}; }

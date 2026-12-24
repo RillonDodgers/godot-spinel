@@ -4,7 +4,7 @@ I want to build Godot 4 games with `.rb` scripts. The experience I'm after is si
 
 ## Current milestone
 
-Milestone 7.5 resolves Node2D references to attached Ruby instances. Use mise-managed Godot 4.8 stable, the pinned official godot-cpp revision in `build.sh`, and Spinel 2026.12.22.1. On this Apple Silicon Mac, the matching source is already in `../spinel` at revision `955e161b`. See README.md for build instructions and source overrides.
+Milestones 8.1 and 8.2 speed up edit builds and refresh Inspector exports in the running editor. Use mise-managed Godot 4.8 stable, the pinned official godot-cpp revision in `build.sh`, and Spinel 2026.12.22.1. On this Apple Silicon Mac, the matching source is already in `../spinel` at revision `955e161b`. See README.md for build instructions and source overrides.
 
 - F5 runs `demo/platformer.tscn`. Arrow keys move and Space jumps. The CharacterBody2D script in `demo/platform_player.rb` uses generated Input methods, velocity, floor contacts and move_and_slide in `_physics_process(delta)`.
 - `demo/platformer.rb` streams five 1,280-pixel sections around the player (fewer at the left edge). By default each holds solid ground, four one-way platforms, up to four coins and one hazard. Pickup history survives section eviction. Hazards schedule a respawn on the next physics tick.
@@ -14,11 +14,11 @@ Milestone 7.5 resolves Node2D references to attached Ruby instances. Use mise-ma
 
 ## How the code fits together
 
-- `build.sh` obtains `build/extension_api.json` from Godot, builds the godot-cpp subset in `src/profile.json`, compiles Ruby to C and links a GDExtension. Generated files stay under ignored `build/`.
+- `build.sh` obtains `build/extension_api.json` from Godot, builds the godot-cpp subset in `src/profile.json`, compiles Ruby to C and links a GDExtension. Generated files stay under ignored `build/`. The plugin selects `--editor` for unoptimized game code. Pass `--timing` for per-stage timings. Spinel 2026.12.22.1 rejects `--incremental` with `--ext-init`. The build caches binding discovery, native objects and a macOS precompiled header. Independent native work overlaps Spinel compilation. The final library is replaced atomically after successful linking.
 - `src/bindings.py` walks class inheritance and generates Ruby wrappers, Spinel FFI declarations and typed C++ calls in `build/bindings.rb` and `build/bindings.inc`. The binding targets (`TARGETS`) are independent of the script bases (`BASES`). Discovery and emission share the conversions in `TYPES`. Vector2 values cross as two numbers. Native calls resolve Godot instance IDs and check their type.
 - `src/generate.py` discovers Control, Node2D, CharacterBody2D, Area2D and SceneTree scripts, hashes Ruby sources including helpers, and generates lifecycle dispatch. Plain helpers stay out of the script registry.
 - `src/ruby.cpp` handles editor integration, resource loading, script instances and callbacks. `src/game.rb` and `src/ruby.cpp` still contain handwritten Node, Label and SceneTree helpers. `src/runtime.c` catches Spinel exceptions.
-- `src/exports.py` infers types from literal `export :speed, default: 360.0` declarations. The generator emits getters and setters in `build/entry.rb` and property factories in `build/scripts.inc`. Godot editor placeholders use the generated metadata, while runtime instances hold independent Variant values shared with the Ruby accessors. Value overrides live in scene files. Declaration changes require rebuilding and restarting the editor.
+- `src/exports.py` infers types from literal `export :speed, default: 360.0` declarations. The generator emits getters and setters in `build/entry.rb` and declarations in `build/scripts.cpp`. The editor updates placeholders from Ruby source using the same declaration pattern and inherited name exclusions. Runtime instances use declarations linked with the compiled accessors. Overrides live in scene files. The plugin refreshes closed scripts attached to the active scene on filesystem changes and focus, and links to the first recognized Ruby diagnostic on build failure.
 - `Godot.resolve_node_2d` in `src/game.rb` consults the attachment registry for signal arguments, typed lookups and spawned scenes. It creates a plain Node2D wrapper only for nodes without a registered Ruby instance. Relative lookups use the receiver’s native ID, including when invoked by a different script. The generic Node helper retains its path-based API.
 - Signal accessors are generated from Godot metadata. Each script stores blocks in GC-traced Ruby objects. Godot binds a slot number to a method on the owner. The bridge dispatches event 5 with that slot and an optional Node2D instance ID. Detach disconnects the native callables and removes the script from both registries. Connections currently target signals on the attached owner only.
 
@@ -32,11 +32,13 @@ Supported values include bool, int, float, String, StringName, Vector2, Vector2i
 
 The native build uses `libgodot-cpp.macos.template_debug.arm64.a`, Apple Clang, GNU make and a dynamic library. A clean build and headless import succeeded. The counter test and motion tests at 30 and 120 fixed FPS passed before and after discovery. The Linux x86-64 build path remains in place and was not run on this Mac.
 
+Run `python3 -B tests/check_iteration.py` after building to time unchanged, player, helper and export edits. It exercises Inspector refresh and failed build recovery in one editor, then runs the existing platformer.
+
 Eleven generator tests passed. The Inspector test edited nine properties in a disposable platformer copy and reopened the saved scenes in a second editor process. Using the same library, it verified speed, gravity, jump force, platform count, height and spacing, score prefix, coin value and respawn behavior. `demo/check_exports.rb` exercises Ruby setters and independent coin instances across GC.
 
 The streaming stress test loaded 500 sections and verified 100 pickups after forced GC, backtracking, and cleanup of both Ruby registries. The headless platformer test at 30, 60 and 120 fixed FPS verified gravity, movement, stopping, jumping, rejection of a midair jump, one-way platform landing, score updates, hazard respawn, wall contact and multiple blocks on one signal. The bindings test checks spawn and lookup identity across GC, relative lookup, native fallback, detach and fresh identity after reattachment. It also exercises inherited visibility, integer and color properties, singleton calls and string results. The compiled `check_bindings.rb` rotated the player 90 degrees, translated it globally from (10, 20) to (13, 16), and verified that local (1, 0) mapped to (13, 17). An unchanged rebuild preserved generated files, objects and library timestamps and skipped compilation and linking. In an isolated build, doubling only the movement helper's speed produced x=250 instead of x=130 after one second, triggering the expected motion assertion. See README.md for the test commands.
 
-Hot reload, standalone game exports and comparative performance benchmarks remain future work. Performance relative to GDScript or C# remains unmeasured.
+Runtime hot reload, standalone game exports and comparative performance benchmarks remain future work. Performance relative to GDScript or C# remains unmeasured.
 
 ## References
 

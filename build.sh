@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 mkdir -p build
 exec 9>build/build.lock
 # Lock the inherited descriptor for the lifetime of this shell (also on macOS).
-python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+python3 -S -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 
 if [[ ! -s build/extension_api.json || mise.toml -nt build/extension_api.json ]]; then
     (cd build && mise exec -- godot --headless --dump-extension-api)
@@ -19,13 +19,11 @@ case "$(uname -s)-$arch" in
     Darwin-arm64)
         platform=macos
         library=libgame.dylib
-        link=(-dynamiclib)
         make_cmd=gmake
         ;;
     Linux-x86_64)
         platform=linux
         library=libgame.so
-        link=(-shared -Wl,-z,defs)
         make_cmd=make
         ;;
     *) echo "Unsupported host: $(uname -sm)" >&2; exit 1 ;;
@@ -79,29 +77,4 @@ if [[ ! -e demo/.godot/extension_list.cfg ]]; then
     echo 'res://addons/godot_spinel/spinel.gdextension' >demo/.godot/extension_list.cfg
 fi
 target=demo/addons/godot_spinel/$library
-python3 -B src/generate.py
-if [[ ! -f build/ruby.o || src/ruby.cpp -nt build/ruby.o ||
-      build/bindings.inc -nt build/ruby.o || build/scripts.inc -nt build/ruby.o ||
-      "$archive" -nt build/ruby.o || build.sh -nt build/ruby.o ]]; then
-    c++ -std=c++17 -O2 -fPIC -fvisibility=hidden -DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED \
-        -I"$cpp/gen/include" -I"$cpp/include" -I"$cpp/gdextension" -Ibuild \
-        -c src/ruby.cpp -o build/ruby.o
-fi
-if [[ -f "$target" && "$target" -nt build/ruby.o && "$target" -nt src/runtime.c &&
-      "$target" -nt build/bindings.rb && "$target" -nt src/game.rb && "$target" -nt build/entry.rb &&
-      "$target" -nt "$rt/lib/libspinel_rt_pic.a" &&
-      "$target" -nt build/ruby-sources.sha256 ]]; then
-    exit 0
-fi
-spinel build/entry.rb -c -o build/game.c --ext-init game_init --ext-entry Game.dispatch --print-build >build/flags
-flags=()
-while read -r kind flag; do
-    case "$kind" in cflag|define) flags+=("$flag") ;; esac
-done <build/flags
-for name in src/runtime build/game; do
-    cc -O2 -fPIC "${flags[@]}" -Ibuild -I"$rt/lib" -I"$rt/lib/regexp" \
-        -c "$name.c" -o "build/${name##*/}.o"
-done
-c++ "${link[@]}" build/{ruby,runtime,game}.o "$archive" "$rt/lib/libspinel_rt_pic.a" -lm -o "build/$library"
-# Replace atomically while the editor keeps its existing mapping.
-mv "build/$library" "$target"
+python3 -S -B src/build_native.py "$archive" "$target" "$@"

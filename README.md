@@ -19,7 +19,13 @@ mise exec -- godot --headless --path demo --script check.rb
 mise exec -- godot --editor --path demo
 ```
 
-Restart the editor after replacing the extension itself. An editor still running the old SpinelControl demo must be closed without saving that stale scene.
+Restart Godot once after updating the native editor bridge. Subsequent gameplay and export edits work in the same editor session.
+
+## Edit and play
+
+Save Ruby edits and press F5. The plugin runs `./build.sh --editor` and starts a new game process on success. If compilation fails, **Spinel Build** shows the compiler output. Click the first recognized Ruby file and line to jump to it. The previous library stays intact. Fix the error, save and press F5 again. Running games keep their loaded code until restarted.
+
+Use `./build.sh --editor --timing` for a breakdown of generation, Spinel, native compilation and linking. Editor builds use `-O0` for the generated game C and reuse a precompiled Spinel header on macOS. Run `./build.sh` for optimized gameplay (`-O2`). Each mode caches its own game object and switching modes relinks the library.
 
 ## Attach a script
 
@@ -48,7 +54,7 @@ class PlatformPlayer < Godot::CharacterBody2D
 end
 ```
 
-Use `speed` to read a property and `self.speed = 400.0` to change it at runtime. Scene overrides are available by `_ready`. Declare one export per line in the class body, with a literal decimal float, integer, boolean or plain quoted string. Names must be unique and avoid inherited Godot members and Ruby helpers. After adding or changing declarations, run `./build.sh` and restart the editor to load the new property definitions.
+Use `speed` to read a property and `self.speed = 400.0` to change it at runtime. Scene overrides are available by `_ready`. Declare one export per line in the class body, with a literal decimal float, integer, boolean or plain quoted string. Names must be unique and avoid inherited Godot members and Ruby helpers. Save to refresh the Inspector. Try adding `export :tuning, default: 2.0` to PlatformPlayer, changing its default, then removing it. Compatible overrides on other fields survive. For external edits, return to Godot to refresh attached scripts in the active scene. Open script tabs use Godot’s normal reload and conflict handling.
 
 | Scene | Node | Properties |
 | --- | --- | --- |
@@ -106,25 +112,26 @@ To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `sr
 ```sh
 python3 -B -m unittest discover -s tests
 ./build.sh
-python3 tests/check_exports.py
+python3 -B tests/check_exports.py
+python3 -B tests/check_iteration.py
 mise exec -- godot --headless --path demo --script check_exports.rb
 mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
 mise exec -- godot --headless --path demo --script check_stream.rb --fixed-fps 60
-for fps in 30 120; do
+for fps in 30 60 120; do
     mise exec -- godot --headless --path demo --script check_platformer.gd --fixed-fps "$fps" || exit 1
     mise exec -- godot --headless --path demo --script check_motion.rb --fixed-fps "$fps" || exit 1
 done
 ```
 
-Run the tests with the demo scenes at their checked-in defaults. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+Run the tests with the demo scenes at their checked-in defaults. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## How it works
 
 - `build.sh` dumps the mise-managed Godot API to `build/extension_api.json` on first build and when mise.toml changes. Delete the JSON to force a refresh. The build uses the pinned godot-cpp revision and the class profile in `src/profile.json`.
 - `src/bindings.py` selects binding classes with `TARGETS` independently of attachable script bases. `TYPES` defines conversions for bool, int, float, String, StringName, Vector2, Vector2i, Vector3 and Color. Numeric and boolean literal defaults are supported. Public instance methods can also return void. Properties reuse validated getter and setter methods. Generated Ruby and Spinel FFI live in `build/bindings.rb`, typed godot-cpp wrappers in `build/bindings.inc`, and exclusions with reasons in `build/bindings-skipped.txt`.
 - Godot 4.8 exposes 30 compatible Node2D methods including `global_translate`, `apply_scale`, `look_at` and `get_angle_to`. All ten local and global variants of `position`, `rotation`, `rotation_degrees`, `scale` and `skew` are read/write. Node or Transform2D values exclude three methods and two properties. Use `get_node_2d(path)` for a typed reference. Generated calls resolve a non-owning Godot instance ID and check its type. Vector2 arguments cross as two numbers. Results are copied immediately from a reusable buffer into independent Ruby values. Use `self.position = value` to write a changed vector back.
-- `src/generate.py` scans demo Ruby files outside addons and hidden directories. It generates `build/entry.rb` and `build/scripts.inc` for lifecycle dispatch. A content digest tracks scripts and helpers, including renames and deletions. Unchanged generated files keep their timestamps.
+- `src/generate.py` scans demo Ruby files outside addons and hidden directories. It generates `build/entry.rb` and `build/scripts.cpp` for lifecycle dispatch. A content digest tracks scripts and helpers, including renames and deletions. Unchanged generated files keep their timestamps.
 - `src/ruby.cpp` registers the language, creates editor placeholders and dispatches runtime callbacks. Ruby hashes retain one object per attachment until detach or owner destruction. `src/runtime.c` catches Spinel exceptions. The original path-based node lookup, Label and SceneTree helpers remain in `src/game.rb` and `src/ruby.cpp`.
 
 ## Prototype limits
