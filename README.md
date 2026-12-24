@@ -194,9 +194,11 @@ get_ray_cast_2d("Ray").force_raycast_update
 Godot::InputMap.has_action("ui_left")
 ```
 
-Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [measured costs and exclusions](docs/roadmap.md#expanded-build-results).
+Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md) and [binding exclusions](docs/roadmap.md#expanded-build-results).
 
 ## Performance on Apple Silicon
+
+To measure compilation and save-to-first-tick latency on Apple Silicon, run `mise exec -- python3 -B -m benchmarks.profiles` after the first build. See the [compilation report](benchmarks/compilation.md) for the profile comparison, sample counts and cache settings.
 
 After the first build and macOS template setup, run `mise run benchmark`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
 

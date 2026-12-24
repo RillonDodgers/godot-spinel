@@ -196,7 +196,7 @@ class CompileUnit:
 
 def spinel():
     flags = BUILD / "flags"
-    inputs = ["build/entry.rb", "build/ruby-sources.sha256", "src/game.rb", "build/bindings.rb", "build/spinel.rbs", *TOOLS]
+    inputs = ["build/entry.rb", "build/ruby-sources.sha256", "src/game.rb", "build/compiled.rb", "build/spinel.rbs", *TOOLS]
     if stale(flags, *inputs) or not all((BUILD / f"game.{suffix}").exists() for suffix in ("h", "c")):
         started = perf_counter()
         # Never reuse partial output after a compiler failure. A stable header

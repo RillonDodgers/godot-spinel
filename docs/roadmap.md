@@ -1,8 +1,12 @@
 # Milestone 12 — Compilation performance and scalability
 
-**Next up · 12.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
+**12.1–12.4 complete on Apple Silicon.** The [compilation report](../benchmarks/compilation.md) covers editor and release builds, memory, binary size, API coverage and Play latency. Run `mise exec -- python3 -B -m benchmarks.profiles` after the first build.
 
-In the [Milestone 10 measurements](#build-cost), moving from 18 to 93 classes added 0.957 seconds to a gameplay edit. Spinel accounted for 0.956 seconds of that increase. Start by reproducing the gap across repeated runs before choosing an optimization.
+The initial six-edit baseline reproduced the [Milestone 10 gap](#build-cost). Moving from 18 to 93 classes added 974 ms per gameplay edit, including 948 ms in Spinel. Selecting wrappers from project sources brought the gap down to 53 ms. The eight-script demo and expanded projects reached the first tick of the replacement scene in a median 785 and 795 ms respectively. The full Ruby API, RBS and native ABI stay available. Both profiles skip generation, compilation and linking on unchanged builds.
+
+The display-enabled suite passed, including reload recovery, native ownership checks and macOS exports. The [cache checks](../tests/check_iteration.py) also compare script changes with clean builds. Live instance migration remains deferred. Linux was not measured.
+
+## Original implementation plan
 
 ### 12.1 — Establish a repeatable baseline
 
@@ -120,7 +124,7 @@ Expanded lookup names reserve four additional otherwise compatible methods and i
 
 ### Build cost
 
-Run `python3 -B -m benchmarks.profiles` after the first build. One Apple M1 Pro run with Godot 4.8 and Spinel 2026.12.22.1 produced the following results. Clean editor builds use fresh godot-cpp objects, bindings and game objects with local sources, the dumped API and the Spinel runtime archive already available. The edit changes the speed default from 360 to 380. Sizes are bytes. Peak RSS covers the entire headless Godot platformer check at 60 FPS, measured with macOS `time -l`. Small differences can reflect run-to-run noise.
+See the [Milestone 12 report](../benchmarks/compilation.md) for current results. One Apple M1 Pro run with Godot 4.8 and Spinel 2026.12.22.1 produced the following results. Clean editor builds use fresh godot-cpp objects, bindings and game objects with local sources, the dumped API and the Spinel runtime archive already available. The edit changes the speed default from 360 to 380. Sizes are bytes. Peak RSS covers the entire headless Godot platformer check at 60 FPS, measured with macOS `time -l`. Small differences can reflect run-to-run noise.
 
 | Measurement | Demo | Expanded |
 | --- | ---: | ---: |
@@ -132,7 +136,7 @@ Run `python3 -B -m benchmarks.profiles` after the first build. One Apple M1 Pro 
 | libgame.dylib | 1,223,072 | 1,303,264 |
 | Peak RSS | 144,080,896 | 144,211,968 |
 
-The demo remains the default because the expanded build adds about one second per edit. Both profiles preserve the integer getter import subset and the original resource ownership rules.
+At Milestone 10, the extra second per edit was the main reason for keeping demo as the default. Both profiles preserve the integer getter import subset and the original resource ownership rules.
 
 ## Starting point
 

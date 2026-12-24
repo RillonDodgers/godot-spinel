@@ -130,6 +130,8 @@ class BindingGenerator:
         self.api = api
         self.bindings = {}
         self.report = []
+        self.chunks = []
+        self.start = 0
 
     def main(self, update):
         self.load_api()
@@ -179,6 +181,7 @@ class BindingGenerator:
         for name, conversion in TYPES.items():
             if conversion.fields:
                 emit_value_type(conversion, self.builtins[name], self.ffi, self.ruby)
+        self.fixed_ffi = len(self.ffi)
         for owner, binding in self.bindings.items():
             self.emit_class(owner, binding)
         used = {kind for binding in self.bindings.values() for method in binding.methods
@@ -213,16 +216,34 @@ class BindingGenerator:
                 "end",
             ])
         for name, arity in binding.signals.items():
-            self.ruby.extend([
+            self.wrapper(name, [
                 f"def {name}",
                 f'$node_scripts[Godot.gs_current_id].__signal(@native_id, "{name}", {arity})',
                 "end",
             ])
         for method in binding.methods:
             method.emit_ffi(self.ffi)
-            self.ruby.extend(method.ruby_method())
+            self.wrapper(method.name, method.ruby_method(), method.symbol)
         self.emit_properties(binding.properties, binding.singleton)
         self.ruby.append("end")
+
+    def wrapper(self, name, lines, symbol=None):
+        self.flush_required()
+        self.chunks.append([name, symbol, self.ffi[-1] if symbol else "", "\n".join(lines)])
+        self.ruby.extend(lines)
+        self.start = len(self.ruby)
+
+    def flush_required(self):
+        # Class shells, value types, enums and identity helpers are unconditional.
+        if self.start < len(self.ruby):
+            self.chunks.append(["", None, "", "\n".join(self.ruby[self.start:])])
+            self.start = len(self.ruby)
+
+    def compiler_index(self):
+        self.flush_required()
+        properties = [(key, getter, setter) for binding in self.bindings.values()
+                      for key, (getter, setter) in binding.properties.items()]
+        return dict(ffi=self.ffi[:self.fixed_ffi], chunks=self.chunks, properties=properties)
 
     def emit_child_lookups(self, owner):
         root = 'Godot.gs_current_id, "."' if owner == "SceneTree" else '@native_id || Godot.gs_current_id, @path || "."'
@@ -230,7 +251,7 @@ class BindingGenerator:
             if target not in self.bindings or self.bindings[target].singleton:
                 continue
             # An attached script may declare a less specific base than its native node.
-            self.ruby.extend([
+            self.wrapper(name, [
                 f"def {name}(path)",
                 f'id = Godot.gs_child_id({root}, path, "{target}")',
                 "return nil if id == 0",
@@ -244,9 +265,9 @@ class BindingGenerator:
         prefix = "self." if singleton else ""
         for key, (getter, setter) in properties.items():
             if key != getter:
-                self.ruby.extend([f"def {prefix}{key}", f"{getter}()", "end"])
+                self.wrapper(key, [f"def {prefix}{key}", f"{getter}()", "end"])
             if setter:
-                self.ruby.extend([f"def {prefix}{key}=(value)", f"{setter}(value)", "end"])
+                self.wrapper(key, [f"def {prefix}{key}=(value)", f"{setter}(value)", "end"])
 
     def generate_cpp(self):
         self.cpp = []
@@ -264,6 +285,7 @@ class BindingGenerator:
     def write_files(self, update):
         update("build/bindings-skipped.txt", "".join(line + "\n" for line in self.report))
         update("build/bindings.rb", self.ruby_source)
+        update("build/wrappers.json", json.dumps(self.compiler_index()))
         update("build/bindings.inc", self.cpp_source)
         metadata = (self.bindings, TYPES, self.selection.lookups, REFERENCES, self.used_enums)
         update("build/bindings.rbs", render(*metadata))

@@ -10,8 +10,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from time import perf_counter
 
-from src.build_native import BUILD, NativeBuild
+from src.build_native import BUILD, NativeBuild, elapsed
 from src.generate import BINDING_OUTPUTS, ScriptGenerator, binding_metadata, update
 from src.selection import profile
 
@@ -85,7 +86,7 @@ def clean():
     for path in BINDING_OUTPUTS:
         path.unlink(missing_ok=True)
     for name in """extension_api.json coverage.txt scripts.inc export_rules.inc
-                   entry.rb ruby-sources.sha256 flags cflags game.h game.c game.pch spinel/game.c spinel/game.h
+                   entry.rb compiled.rb scripts.sha256 ruby-sources.sha256 flags cflags game.h game.c game.pch spinel/game.c spinel/game.h
                    ruby.o ruby-release.o scripts.o runtime.o module_gc.o game-editor.o game-optimized.o
                    linked-mode export-linked-mode""".split():
         (BUILD / name).unlink(missing_ok=True)
@@ -116,8 +117,12 @@ def build(mode):
         host, library = "linux", "libgame.so"
     else:
         sys.exit(f"Unsupported host for {mode}: {sys.platform} {arch}")
+    started = perf_counter()
     generator = ScriptGenerator(binding_metadata())
+    elapsed("Bindings", started)
+    started = perf_counter()
     archive = build_cpp(host, arch, release)
+    elapsed("godot-cpp", started)
     build_runtime(host)
     extensions = Path("demo/.godot/extension_list.cfg")
     if not extensions.exists():

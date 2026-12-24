@@ -9,28 +9,64 @@ from .selection import profile
 from .bindings import BASES, RESERVED, generate_bindings
 from .exports import DECLARATION, parse_exports
 
+def compiler_bindings(index, source, support):
+    # Include all receivers with a matching name. Read comments, strings and
+    # symbols too: false positives only cost compilation time.
+    names = set(re.findall(r"[a-zA-Z_][a-zA-Z_0-9]*", source))
+    dynamic = names.intersection({"send", "__send__", "public_send", "method", "methods",
+                                  "respond_to", "eval", "require"})
+    names.update(re.findall(r"\w+", support))
+    dependencies = {}
+    for key, getter, setter in index["properties"]:
+        dependencies.setdefault(key, set()).update((getter, setter))
+    pending = list(names)
+    while pending:
+        for name in dependencies.get(pending.pop(), ()):
+            if name and name not in names:
+                names.add(name)
+                pending.append(name)
+    ffi = index["ffi"].copy()
+    ruby = []
+    for name, symbol, declaration, body in index["chunks"]:
+        if dynamic or not name or name in names or symbol in names:
+            ruby.append(body)
+            if declaration:
+                ffi.append(declaration)
+    return "\n".join(ffi + ruby) + "\n"
+
+
 class ScriptGenerator:
     def __init__(self, reserved):
         self.reserved = reserved
         self.scripts = []
 
     def main(self):
-        self.collect_scripts()
+        files = {file: file.read_text() for file in ruby_files()}
+        sources = sha256()
+        for file, source in files.items():
+            sources.update(str(file).encode() + b"\0" + source.encode() + b"\0")
+        digest = sources.hexdigest() + "\n"
+        stamp = Path("build/scripts.sha256")
+        inputs = [Path(p) for p in ("build/binding-names.json", "src/game.rb", "src/exports.py", __file__)]
+        outputs = ("ruby-sources.sha256", "entry.rb", "scripts.inc", "export_rules.inc", "compiled.rb")
+        if (stamp.exists() and stamp.read_text() == digest
+                and all((Path("build") / name).exists() for name in outputs)
+                and all(p.stat().st_mtime_ns < stamp.stat().st_mtime_ns for p in inputs)):
+            return
+        stamp.unlink(missing_ok=True)
+        for file, source in files.items():
+            script = self.parse_script(file, source)
+            if script:
+                self.scripts.append(script)
         self.write_entry()
         self.write_metadata()
         self.write_export_rules()
 
-    def collect_scripts(self):
-        sources = sha256()
-        for file in ruby_files():
-            path = file.relative_to("demo")
-            source = file.read_text()
-            # Include helpers and paths so edits, deletions and renames invalidate the build.
-            sources.update(str(path).encode() + b"\0" + source.encode() + b"\0")
-            script = self.parse_script(file, source)
-            if script:
-                self.scripts.append(script)
-        update("build/ruby-sources.sha256", sources.hexdigest() + "\n")
+        support = Path("src/game.rb").read_text() + "\n" + Path("build/entry.rb").read_text()
+        index = json.loads(Path("build/wrappers.json").read_text())
+        update("build/compiled.rb", compiler_bindings(index, "\n".join(files.values()), support))
+        update("build/ruby-sources.sha256", digest)
+        stamp.write_text(digest)
 
     def parse_script(self, file, source):
         path = file.relative_to("demo")
@@ -54,7 +90,7 @@ class ScriptGenerator:
         return Script(path, name, base, methods, exports)
 
     def write_entry(self):
-        lines = ['require_relative "./bindings"', 'require_relative "../src/game"']
+        lines = ['require_relative "./compiled"', 'require_relative "../src/game"']
         for script in self.scripts:
             lines.append(f'require_relative "../demo/{script.path.with_suffix("")}"')
         lines.extend(self.accessors())
@@ -113,7 +149,7 @@ def update(path, text):
 
 BINDING_OUTPUTS = [Path("build") / name for name in (
     "binding-names.json", "profile.json", "bindings.rbs", "spinel.rbs",
-    "bindings.inc", "bindings.rb", "bindings-skipped.txt",
+    "bindings.inc", "bindings.rb", "wrappers.json", "bindings-skipped.txt",
 )]
 
 

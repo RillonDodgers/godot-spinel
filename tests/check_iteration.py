@@ -4,7 +4,7 @@ import shutil
 import tempfile
 
 from tools.project import build, copy_project
-from .support import run
+from .support import compare_clean, run
 
 
 class IterationCheck:
@@ -20,8 +20,39 @@ class IterationCheck:
         self.check_edit("Gameplay", "platform_player.rb", "* speed", "* speed * 0.5")
         self.check_edit("Helper", "lib/movement.rb", "120.0", "130.0")
         self.check_edit("Export", "platform_player.rb", "360.0", "380.0", metadata_changed=True)
+        self.check_script_paths()
         run(self.project, "--editor")
         run(self.project, "--script", "check_platformer.gd")
+
+    def check_script_paths(self):
+        script = self.project / "added.rb"
+        script.write_text("""class Added < Godot::SceneTree
+  def _initialize
+    add_scene("res://player.tscn", "Player")
+    node = get_node_2d("Player")
+    node.skew = 0.25
+    if (node.skew - 0.25).abs < 0.001
+      puts "PASS: added script and newly referenced property"
+      quit(0)
+    else
+      quit(1)
+    end
+  end
+end
+""")
+        for change in ("Add", "Rename", "Remove"):
+            if change == "Rename":
+                script = script.rename(self.project / "renamed.rb")
+            elif change == "Remove":
+                script.unlink()
+            before = self.stamps()
+            build(self.root, change + " script")
+            after = self.stamps()
+            for name in (self.host.name, "ruby.o"):
+                assert before[name] == after[name], name
+            assert ("def get_skew" in (self.cache / "compiled.rb").read_text()) == script.exists()
+            target = script.name if script.exists() else "check_motion.rb"
+            compare_clean(self.root, target)
 
     def install_plugin(self):
         shutil.copyfile("tests/exports/live.gd", self.addon / "live.gd")

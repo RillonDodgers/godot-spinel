@@ -18,7 +18,8 @@ class WorkflowTest(unittest.TestCase):
         shutil.copytree("src", self.root / "src")
 
     def test_clean_only_removes_generated_outputs(self):
-        generated = ("build/bindings.rb", "build/game-editor.o", "build/spinel/game.c",
+        generated = ("build/wrappers.json", "build/compiled.rb", "build/scripts.sha256",
+                     "build/bindings.rb", "build/game-editor.o", "build/spinel/game.c",
                      "demo/addons/godot_spinel/libgame.so", "demo/addons/godot_spinel/.export/libspinel.dylib")
         keep = ("build/cpp/.revision", "build/runtime/lib/libspinel_rt_pic.a", "build/bench/results.json",
                 "build/net/macos.zip", "build/Platformer.app/Contents/info", "demo/addons/godot_spinel/plugin.gd")

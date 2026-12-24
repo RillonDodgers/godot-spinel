@@ -25,10 +25,10 @@ The experimental `RubyLanguage.reload_gameplay()` method is for the main thread 
 | Source | Responsibility | Generated files under `build/` |
 | --- | --- | --- |
 | `src/selection.py`, `src/candidates.py` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
-| `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt` |
+| `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
 | `src/binding_rbs.py` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
 | `src/api_coverage.py` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
-| `src/generate.py` | Discover scripts and generate lifecycle dispatch | `entry.rb`, `scripts.inc` |
+| `src/generate.py` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
 | `src/exports.py` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
 `SPINEL_PROFILE` selects a named set of families in `src/selection.py`. The resolver expands descendant selectors in sorted order and includes intermediate node classes so inherited methods are callable. The 18 demo targets retain their original nine typed helpers. Added scene classes get path lookups on Node and SceneTree. Singleton receivers get class methods. `BASES` remains the lifecycle allowlist.
@@ -45,7 +45,13 @@ Enums and flags retain their declared names through discovery. The native wrappe
 
 Rufo and clang-format run when the API, generator, formatter pins or style files change. Only changed outputs are rewritten. The script digest includes helpers, renames and deletions outside addons and hidden directories. Plain helpers stay out of the attachment registry.
 
-Spinel 2026.12.22.1 rejects `--incremental` with `--ext-init`. The build caches bindings, native objects and a macOS precompiled header. Independent native work overlaps Ruby compilation. Both links finish before publication, then each library is replaced atomically. Gameplay edits only relink `libgame`.
+Spinel 2026.12.22.1 rejects `--incremental` with `--ext-init`. To reduce the work on each save, the generator records wrapper bodies, FFI declarations and property dependencies in `wrappers.json` before formatting. The public `bindings.rb`, both RBS files and the native bridge still cover the selected profile.
+
+The entry point imports `compiled.rb`. This file keeps class declarations, value types, enums and identity helpers. It includes every matching receiver for names in gameplay, helpers, dispatch and `src/game.rb`. A property pulls in its getter and setter, including inherited accessors. Looking for identifiers in strings and comments can keep extra wrappers. Dynamic lookup markers such as `public_send` and `respond_to?` in project sources retain all wrappers. Keep helpers in the scanned project tree and use literal `require_relative` paths. This selection does not add reflection support to Spinel.
+
+An unchanged build checks script paths and contents before parsing. `scripts.sha256` marks successful generation for the current binding metadata. The separate `ruby-sources.sha256` changes only with project sources, so reformatting identical bindings leaves the compiler cache valid.
+
+The build caches bindings, native objects and a macOS precompiled header. Independent native work overlaps Ruby compilation. Both links finish before publication, then each library is replaced atomically. Gameplay edits only relink `libgame`.
 
 ## Script instances and signals
 

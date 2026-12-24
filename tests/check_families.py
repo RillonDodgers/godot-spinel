@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from tools.project import copy_project, build
-from .support import run
+from .support import compare_clean, run
 
 
 def check(root):
@@ -32,7 +32,7 @@ def check(root):
     os.environ["SPINEL_PROFILE"] = "demo"
     build(root, "Remove optional families")
     assert all(key not in path.read_text() for path, key in outputs.items())
-    run(project, "--script", "check_bindings.rb")
+    compare_clean(root, "check_bindings.rb")
     files = [*outputs, cache / "binding-names.json", cache / "flags", *cache.glob("*.o"),
              *cache.glob("cpp/bin/*.a"), *project.glob("addons/godot_spinel/lib*.*")]
     stamps = {path: path.stat().st_mtime_ns for path in files}
