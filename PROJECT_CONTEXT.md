@@ -2,9 +2,47 @@
 
 I want to build Godot 4 games with `.rb` scripts. The experience I'm after is similar to C# in Godot. I want to attach a Ruby file to a node, edit it, press Play, and see the game run. Performance matters enough that I'm happy to compile Ruby to C and then to native code before Play and during export. I don't want to write C glue for each gameplay script.
 
+## Completed milestone 8.5 — Gameplay performance
+
+Read [the benchmark report](benchmarks/README.md) for inputs, tool versions, timing tables, GC totals and limitations. Run `python3 -B benchmarks/run.py --languages rb84 rb gd cs --name final --profile --soak` after building. The optional Godot 4.8 .NET editor and macOS template are installed locally under ignored `build/net`. The editor selected an old system SDK for publishing, so the benchmark runner used the mise .NET 10 SDK to supply the ExportRelease payload. No change to the development Godot installation was required.
+
+- `benchmarks/` uses disposable projects and independent headless arm64 release processes. The original Ruby gameplay and typed GDScript and C# ports matched across 18,000 physics ticks. Each run checked 100 section transitions or starts, 100 jumps, 72 respawns, 100 points and the same trajectory hash. All three current implementations had a median 76 µs physics interval. Measure rendered frame pacing separately before extrapolating to a game.
+- The original bridge spent substantial callback time constructing temporary StringNames. `src/ruby.cpp` now owns six names from scene initialization until shutdown, independent of gameplay generations. It checks the SceneTree cast once per attachment. Preserve the borrowed pointer's owner lifetime and keep the names out of libgame. No change to GAME_ABI, exception handling, registry roots, signal tokens or collector teardown.
+- Across five processes, 2,000 callbacks fell from 847 to 133 µs, 20,000 signal deliveries from 11.99 to 3.56 ms and 1,000 scene lifetimes with connections from 7.28 to 5.29 ms. A receiver-type cache did not help position traffic and was removed. Binding calls still resolve IDs and validate native types.
+- Next, isolate the cost of vector boxing and allocation versus native calls. Investigate value specialization or explicit reusable result APIs while preserving independent return values. Then profile realistic signal fan-out and rendered gameplay. Live instance migration (8.3.3) remains deferred.
+
+### Verification on the M1 Pro
+
+The complete README suite passed, including 11 unit tests, Inspector overrides, iteration, 42 guarded module swaps, 20 automatic replacements, editor and CLI macOS exports, identity and GC checks, 500 streamed sections and both frame-rate tests at 30, 60 and 120 Hz. Warm unchanged, gameplay, helper and export-property builds took 70, 605, 607 and 590 ms. Automatic saves reached the first new physics tick in 871 ms median versus 865 ms in 8.4. Maximum ordinary latency was 951 ms and the longest physics gap was 42 ms.
+
+The separate 360,000-tick Ruby run peaked at 112 MiB sampled RSS with 553 collections, including 70 full, and 9.2 ms cumulative collector time. The disposable build reads existing counters before shutdown. The test resets the world every 100 sections, so long-lived pickup history and multi-hour real-time memory behavior still need separate testing.
+
+<details>
+<summary>Original milestone 8.5 brief</summary>
+
+Complete this as **one continuous pass** from the 8.4 baseline (`16fe44e`) through measured improvements and regression verification. Keep everything together for one eventual commit. Do not pause for approval between steps or commit until asked. Live instance migration (8.3.3) stays deferred.
+
+The question is where compiled Ruby saves time, where integration overhead dominates and what matters in an actual game. Compare optimized Ruby with idiomatic typed GDScript on Apple Silicon using Godot 4.8 standalone release exports. Include C# where practical with a matching Godot .NET editor and release template. Record any differences in runtime or workload and explain any missing comparisons. A local .NET SDK alone does not establish that Godot .NET is available.
+
+### Workloads and measurement
+
+- Cover numeric simulation, Vector2 arithmetic and allocation, node position reads and writes, many scripted nodes receiving per-frame callbacks, scene instantiation and teardown, signal delivery, allocation pressure and GC. Include a deterministic scrolling platformer run with movement, jumps, pickups, streamed sections and respawns.
+- Keep comparison code and profiling tools out of the shipped demo. Use disposable projects, equivalent work, identical inputs, seeds, simulation steps and engine settings. Verify results with checksums or observable game state before comparing timings. Keep the existing Ruby platformer and visuals intact.
+- Provide one documented command to build and run the suite. Record versions, hardware, build flags, workload sizes and sampling settings. Separate startup and warm-up from steady-state measurements. Use elapsed wall time for fixed amounts of work, repeat across processes and report medians, variation and frame-time tails where meaningful. Distinguish headless throughput from rendered gameplay. Track memory over a sustained run and distinguish observed stalls from GC pauses confirmed by instrumentation.
+- Save machine-readable results under ignored build output. Include a concise reproducible comparison in the documentation, with units, absolute results, ratios and limitations. Avoid hard pass/fail thresholds on noisy timings.
+
+### Completion criteria
+
+1. Capture the baseline before changing runtime performance. Profile representative workloads and identify the main costs with evidence. Investigate dispatch, object lookup, binding calls, value conversions, allocations and collection as the data warrants.
+2. Implement targeted improvements, rerun the same suite and report before/after results and tradeoffs. Keep changes with repeatable benefits. If a proposed optimization fails to help, revert that experiment and record the finding. Keep instrumentation out of timed release builds unless its overhead is quantified.
+3. Preserve the bridge/game module boundary, GC roots, signal lifetime, custom Spinel cleanup, Inspector behavior, F5, automatic reload and standalone exports. Review `src/module_gc.c` and `src/runtime.c` before touching runtime behavior. Leave the sibling Spinel checkout unchanged.
+4. Run the full README regression suite, including `check_iteration.py`, `check_reload.py`, `check_auto_reload.py` and `check_macos_export.py`. Compare iteration and reload behavior with 8.4. Update README.md and PROJECT_CONTEXT.md with commands, verified results, remaining bottlenecks and recommended follow-up.
+
+</details>
+
 ## Completed milestone 8.4 — Standalone macOS exports
 
-The included macOS arm64 preset works from Project → Export and `--export-release macOS`. See README.md for setup and commands. The development Mac now has the official 4.8 stable macOS template installed from the SHA-256-verified standard template archive. Milestone 8.3.3 remains deferred. Live instance migration, other export platforms and comparative benchmarks remain future work.
+The included macOS arm64 preset works from Project → Export and `--export-release macOS`. See README.md for setup and commands. The development Mac now has the official 4.8 stable macOS template installed from the SHA-256-verified standard template archive. Other export platforms remain future work.
 
 - The editor plugin registers an EditorExportPlugin. Its synchronous export callback runs `build.sh --export` with the same build lock and source revision checks as Play. The build shares generated inputs and tracks changes when switching modes. It omits the demo's Ruby test entry points, uses optimized game C and a separate `template_release` godot-cpp bridge. Both export libraries live under the ignored addon `.export/` directory, leaving the development pair intact. The release bridge excludes debugger capture and manual and automatic module replacement.
 - In Godot 4.8 the [export callback](https://docs.godotengine.org/en/latest/classes/class_editorexportplugin.html) returns void. Reporting an error alone does not abort. The macOS exporter opens the selected template immediately after export notification and before clearing the destination. On build failure the plugin temporarily selects an impossible template path under the project.godot file, then restores the original option in `_export_end`. This produces a secondary template error and a failing CLI exit. Recheck this ordering on engine upgrades. This protects against compilation failures only.
@@ -71,8 +109,6 @@ The streaming stress test loaded 500 sections and verified 100 pickups after for
 Run `python3 -B tests/check_auto_reload.py` for the editor Play acceptance test. On macOS arm64 it completed 20 automatic replacements in one headless game PID, checking external and editor saves, movement, jumping, defaults, helpers, a syntax error and recovery, overlapping saves, GC and signal connections. In the final run, ordinary edits took 864 ms median and 928 ms maximum from save to the first new physics tick. The last save in a burst took 918 ms. The old scene advanced 49–54 physics ticks on ordinary edits. The longest gap between physics observations was 38 ms, down from 143 ms before warming the staged library. RSS samples ranged from 142,336 to 142,384 KiB. Timing depends on system load and earlier runs included saves over one second.
 
 The module test ran 42 swaps in one process, alternating 360 and 800 px/s with the same cached platformer scene. A separate headless macOS run sampled resident memory at 143,168 KiB on swap 6 and 143,232 KiB on swap 41. Longer sessions still need profiling.
-
-Performance relative to GDScript or C# remains unmeasured.
 
 ## References
 

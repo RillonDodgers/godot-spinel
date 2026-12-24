@@ -8,6 +8,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <regex>
 #include <vector>
 #include <godot_cpp/classes/node2d.hpp>
@@ -147,12 +148,22 @@ struct Export {
                  PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SCRIPT_VARIABLE), initial(value) {}
 };
 
+// Intern once while Godot is alive. These belong to the bridge, so no
+// StringName or gameplay-module pointer survives extension shutdown.
+struct CallbackNames {
+    StringName process{"_process"}, physics{"_physics_process"};
+    StringName ready{"_ready"}, initialize{"_initialize"};
+    StringName signal{"_spinel_signal"}, notify{"_spinel_notify"};
+};
+static std::optional<CallbackNames> callbacks_by_name;
+
 int ScriptInfo::arity(const StringName &method) const {
-    if (method == StringName("_spinel_signal")) return 2;
-    if (method == StringName("_spinel_notify")) return 1;
-    if (has_start && method == StringName(start)) return 0;
-    if (physics && method == StringName("_physics_process")) return 1;
-    if (processes && method == StringName("_process")) return 1;
+    const auto &names = *callbacks_by_name;
+    if (processes && method == names.process) return 1;
+    if (physics && method == names.physics) return 1;
+    if (method == names.signal) return 2;
+    if (method == names.notify) return 1;
+    if (has_start && method == (std::strcmp(start, "_ready") == 0 ? names.ready : names.initialize)) return 0;
     return -1;
 }
 
@@ -673,6 +684,10 @@ struct Instance {
     std::vector<Connection> connections;
     std::vector<Variant> values;
 
+    // Only SceneTree callbacks return a quit flag or quit on exceptions.
+    // The owner cannot change during this attachment.
+    SceneTree *tree = Object::cast_to<SceneTree>(owner);
+
     int slot(const void *name) const {
         return script->export_index(*static_cast<const StringName *>(name));
     }
@@ -737,7 +752,7 @@ extern "C" GDE_EXPORT int gs_connect(uint64_t owner, const char *name, int count
     auto &connections = active_instance->connections;
     ERR_FAIL_COND_V(token != int(connections.size()), 0);
     StringName signal(String::utf8(name));
-    Callable callback = Callable(current, count ? "_spinel_signal" : "_spinel_notify").bind(token);
+    Callable callback = Callable(current, count ? callbacks_by_name->signal : callbacks_by_name->notify).bind(token);
     ERR_FAIL_COND_V(current->connect(signal, callback) != OK, 0);
     connections.push_back({signal, callback});
     return 1;
@@ -763,7 +778,7 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
     error->error = GDEXTENSION_CALL_OK;
     auto *instance = static_cast<Instance *>(data);
     const auto &method = *static_cast<const StringName *>(name);
-    if (method == StringName("_spinel_signal") || method == StringName("_spinel_notify")) {
+    if (method == callbacks_by_name->signal || method == callbacks_by_name->notify) {
         const Variant &slot = *static_cast<const Variant *>(args[count - 1]);
         int token = int(slot);
         if (slot.get_type() != Variant::INT || token < 0 || token >= int(instance->connections.size())) {
@@ -793,9 +808,9 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
         }
         delta = double(arg);
     }
-    auto *tree = Object::cast_to<SceneTree>(instance->owner);
+    auto *tree = instance->tree;
     Event event = count ? PROCESS : START;
-    if (*static_cast<const StringName *>(name) == StringName("_physics_process")) event = PHYSICS;
+    if (method == callbacks_by_name->physics) event = PHYSICS;
     if (!instance->send(event, delta) && tree) tree->quit(1);
     if (tree && count) output = false;
 }
@@ -893,6 +908,7 @@ static Ref<RubyLoader> loader;
 static Ref<RubySaver> saver;
 static void start(ModuleInitializationLevel level) {
     if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
+    callbacks_by_name.emplace();
     GDREGISTER_CLASS(RubyScript);
     GDREGISTER_CLASS(RubyLanguage);
     GDREGISTER_CLASS(RubyLoader);
@@ -930,6 +946,7 @@ static void stop(ModuleInitializationLevel level) {
 #endif
     memdelete(language);
     language = nullptr;
+    callbacks_by_name.reset();
     if (game_handle && !live_instances) {
         game = nullptr;
         dlclose(game_handle);

@@ -141,6 +141,22 @@ Run `./build.sh --coverage` to scan the full Godot class API without compiling. 
 
 To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `src/profile.json` includes it or a subclass. Singleton methods are generated as class methods, for example `Godot::Input.get_axis("ui_left", "ui_right")`. New attachable bases also need lifecycle and editor support.
 
+## Performance on Apple Silicon
+
+After the first build and macOS template setup, run `python3 -B benchmarks/run.py`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
+
+On an M1 Pro with Godot 4.8, five processes per build gave these median wall times. The platformer interval includes physics and the input driver. Headless intervals do not predict rendered frame rates.
+
+| Work | Ruby 8.4 | Ruby 8.5 | Typed GDScript | C# |
+| --- | ---: | ---: | ---: | ---: |
+| 500,000 numeric steps | 2.27 ms | 2.25 ms | 10.64 ms | 2.24 ms |
+| 50,000 position read/write pairs | 4.75 ms | 4.86 ms | 3.13 ms | 1.66 ms |
+| 2,000 callbacks in one frame | 847 µs | 133 µs | 171 µs | 95 µs |
+| 20,000 signal deliveries | 11.99 ms | 3.56 ms | 2.31 ms | 1.97 ms |
+| Platformer physics interval | 76 µs | 76 µs | 76 µs | 76 µs |
+
+Compiled Ruby is competitive for scalar simulation and ordinary platformer logic. The bridge now interns fixed callback names once and identifies SceneTree owners at attachment. The example game's median stayed flat. In tight loops reuse Ruby vectors and keep intermediate state local. C# was about 11× faster for fresh vectors and 2.9× faster for position pairs. Profile binding traffic and signal volume before choosing a frame budget.
+
 ## Run the tests
 
 ```sh
