@@ -1,3 +1,5 @@
+#include <cstring>
+#include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/file_access.hpp>
@@ -33,6 +35,17 @@ static Node *lookup(const char *path) {
     Node *root = tree ? tree->get_root() : Object::cast_to<Node>(current);
     return root ? root->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
 }
+
+extern "C" uint64_t gs_current_id() {
+    ERR_FAIL_NULL_V(current, 0);
+    return current->get_instance_id();
+}
+extern "C" uint64_t gs_node2d_id(const char *path) {
+    auto *node = Object::cast_to<Node2D>(lookup(path));
+    ERR_FAIL_NULL_V(node, 0);
+    return node->get_instance_id();
+}
+#include "bindings.inc"
 
 extern "C" void gs_set_text(const char *path, const char *value) {
     Label *label = Object::cast_to<Label>(lookup(path));
@@ -119,10 +132,21 @@ class RubyScript : public ScriptExtension {
 protected:
     static void _bind_methods() {}
 public:
-    bool _can_instantiate() const override { return !Engine::get_singleton()->is_editor_hint(); }
+    bool _can_instantiate() const override {
+        return !Engine::get_singleton()->is_editor_hint() && find_script(get_path());
+    }
     StringName _get_instance_base_type() const override {
-        if (const auto *info = find_script(get_path())) return info->base;
-        return source.contains("Godot::SceneTree") ? "SceneTree" : "Control";
+        // An open editor can have an older compiled table than the source on disk.
+        if (!Engine::get_singleton()->is_editor_hint()) {
+            if (const auto *info = find_script(get_path())) return info->base;
+        }
+        for (const String &line : source.split("\n")) {
+            String code = line.get_slice("#", 0).strip_edges().replace("\t", " ");
+            if (!code.begins_with("class ")) continue;
+            String base = code.get_slice("<", 1).strip_edges();
+            if (base.begins_with("Godot::")) return base.trim_prefix("Godot::");
+        }
+        return {};
     }
     ScriptLanguage *_get_language() const override { return language; }
     void *_instance_create(Object *obj) const override;
@@ -183,12 +207,13 @@ public:
     PackedStringArray _get_recognized_extensions() const override { return extensions(); }
     mutable Ref<RubyScript> pending;
     Object *_create_script() const override { pending.instantiate(); return pending.ptr(); }
-    Ref<Script> _make_template(const String &, const String &name, const String &) const override {
+    Ref<Script> _make_template(const String &, const String &name, const String &parent) const override {
         Ref<RubyScript> script;
         script.instantiate();
         String klass = name.to_pascal_case();
         if (klass.is_empty()) klass = "Main";
-        script->_set_source_code("class " + klass + " < Godot::Control\n  def _ready\n  end\nend\n");
+        String base = ClassDB::is_parent_class(parent, "Node2D") ? "Node2D" : "Control";
+        script->_set_source_code("class " + klass + " < Godot::" + base + "\n  def _ready\n  end\nend\n");
         return script;
     }
     PackedStringArray _get_comment_delimiters() const override {

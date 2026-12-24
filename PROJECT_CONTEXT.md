@@ -2,47 +2,46 @@
 
 I want to build Godot 4 games with `.rb` scripts. The experience I'm after is similar to C# in Godot. I want to attach a Ruby file to a node, edit it, press Play, and see the game run. Performance matters enough that I'm happy to compile Ruby to C and then to native code before Play and during export. I don't want to write C glue for each gameplay script.
 
-## What success looks like
+## Current milestone
 
-Choose **Attach Script → Ruby** on a Node2D, save `player.rb`, and write something like this. The syntax is a design sketch, not an existing API.
+The first generated bindings milestone is complete. Use mise-managed Godot 4.8 stable, the pinned official godot-cpp revision in `build.sh`, and installed Spinel 2026.12.22.1. Use the existing source in `~/Downloads/spinel-2026.12.22.1`. Avoid cloning Spinel. See README.md for first-build instructions on Linux x86-64.
 
-```ruby
-class Player < Godot::Node2D
-  def _process(delta)
-    translate(Godot::Vector2.new(120.0 * delta, 0.0))
-  end
-end
+- `demo/main.tscn` has a plain Control with `main.rb` attached. It displays a frame counter and elapsed seconds. Every attachment owns a Ruby object held in a GC-traced registry until detach or destruction.
+- Open `demo/player.tscn` and press F6. A regular Node2D moves right at 120 pixels per second. Its `player.rb` reuses a Vector2 and calls `translate` with a distance computed by `lib/movement.rb` via `require_relative`.
+- The Ruby editor language supports creating and loading scripts. Node2D attachment, saving and reopening were verified headlessly. The GDScript editor plugin builds before Play. Both integration tests run directly as Ruby SceneTree scripts.
+- The previous review confirmed that a helper-only speed edit changed motion and that temporarily adding `rotation_degrees` to the property list generated Ruby and native accessors. Those edits were isolated tests. The repository still uses the original lists.
+
+## How the code fits together
+
+- `build.sh` obtains `build/extension_api.json` from Godot, builds the godot-cpp subset in `src/profile.json`, compiles Ruby to C and links a GDExtension. Generated files stay under ignored `build/`.
+- `src/bindings.py` walks class inheritance and generates Ruby wrappers, Spinel FFI declarations and typed C++ calls in `build/bindings.rb` and `build/bindings.inc`. The current explicit lists select four Node2D methods and four properties. Vector2 values cross as two numbers. Native calls resolve Godot instance IDs and check their type.
+- `src/generate.py` discovers Control, Node2D and SceneTree scripts, hashes Ruby sources including helpers, and generates lifecycle dispatch. Plain helpers stay out of the script registry.
+- `src/ruby.cpp` handles editor integration, resource loading, script instances and callbacks. `src/game.rb` and `src/ruby.cpp` still contain handwritten Node, Label and SceneTree helpers. `src/runtime.c` catches Spinel exceptions.
+
+## Next milestone — discover compatible methods and properties
+
+Replace the per-member `METHODS` and `PROPERTIES` lists in `src/bindings.py` with discovery driven by Godot's schema and the types the generator can marshal. Start with Node2D as the enabled binding target. Keep class selection separate from the set of attachable script bases. The design should let future types and classes reuse the same rules.
+
+1. Centralize argument and return conversions. Start with `float` and `Vector2`, plus `void` for returns. Use the same support rules for discovery and emission.
+2. Walk the selected class's public instance methods. Skip unsupported types, default arguments, static, virtual and variadic methods until explicitly supported. Record each skipped member and its reason in a deterministic report under `build/`. Unexpected generator errors should still fail the build.
+3. Generate properties from their declared accessor names and types. Validate getter and setter signatures, omit unsupported indexed properties, avoid duplicate accessor emission and handle name collisions with Ruby or handwritten wrappers. Never invent setters for read-only properties.
+4. Keep output ordering stable and avoid rewriting unchanged files. Preserve helper-only rebuilds, native object lifetime checks, and Vector2 copy semantics.
+
+### Acceptance checks
+
+- Demonstrate a newly discovered method and property in compiled Ruby, for example `global_translate` and `rotation_degrees`. Assert observable results in a headless test without adding either name to a generator allowlist.
+- Add generator tests covering compatible members, mismatched accessors, duplicate prevention and skipped signatures. For example, `move_local_x` has a defaulted bool argument and `set_transform` needs Transform2D. Verify a second unchanged build does no unnecessary recompilation.
+- Run the existing tests from the repository root.
+
+```sh
+./build.sh
+mise exec -- godot --headless --path demo --script check.rb
+for fps in 30 120; do
+    mise exec -- godot --headless --path demo --script check_motion.rb --fixed-fps "$fps" || exit 1
+done
 ```
 
-The node moves right at 120 pixels per second. Changing the speed and pressing Play again picks up the edit. A compile error stops the run and points to the Ruby source. Eventually I want Inspector properties, signals, input, physics callbacks, and exported games that run without a separate Ruby installation.
-
-## Current demo
-
-Use the repository’s mise-managed Godot 4.8 stable and the installed Spinel 2026.12.22.1. See README.md for setup and testing. Use the source already in ~/Downloads/spinel-2026.12.22.1 and avoid cloning Spinel.
-
-The demo uses official godot-cpp bindings with a Spinel C runtime bridge. The plain Control in main.tscn has main.rb attached as a RubyScript resource. Headless editor tests exercised Ruby in the Attach Script dialog, loading an existing file and creating a new one. Gameplay tests verified multiple nodes, two separate scripts, and rebuilding an edited script via the editor build hook. The old SpinelControl class is gone.
-
-Each script attachment now has its own Ruby object in a GC-traced registry. main.rb updates the Label with a frame counter and elapsed seconds in _process(delta). check.rb replaces the former GDScript test and runs as a Godot::SceneTree script. Run `./build.sh && mise exec -- godot --headless --path demo --script check.rb`. The test covers two scene instances, pause/resume, forced garbage collection, detach/reattach and delta timing. Only the editor build plugin still uses GDScript.
-
-## What I think we should build next
-
-Build an **automatic Godot API binding generator** and support ordinary Ruby helper files. Start with the moving Node2D example above. Keep the existing Control counter and Ruby test working throughout.
-
-### Where generation stops today
-
-- `src/generate.py` scans demo scripts and generates `build/entry.rb` and `build/scripts.inc` for lifecycle dispatch. It expects one uniquely named Control or SceneTree subclass per file. A plain Ruby helper currently fails discovery.
-- `src/game.rb` contains handwritten wrappers and Spinel FFI declarations. `src/ruby.cpp` implements the corresponding Godot calls, script resources, editor integration and instance callbacks. `src/runtime.c` catches Ruby exceptions at the native boundary.
-- `build.sh` builds a restricted set of godot-cpp classes from `src/profile.json`, compiles Ruby to C, and links the extension. The editor plugin calls it before Play. Keep generated files under the ignored `build/` directory.
-
-### First implementation
-
-1. Get the API schema from the pinned Godot binary. From the repository root run `mkdir -p build && (cd build && mise exec -- godot --headless --dump-extension-api)`. Inspect `build/extension_api.json` for class inheritance, methods, properties, enums, and built-in types.
-2. Generate a small, explicit set of Ruby classes, methods and property accessors, matching Spinel FFI declarations, and typed C++ wrappers using godot-cpp. Start with Node2D, Vector2, translate and position. Handle value conversion and Godot object lifetimes explicitly. Expand the build profile as needed. Make unsupported signatures visible.
-3. Generalize script discovery, templates, base-type reporting and callback dispatch so a regular Node2D can accept a Ruby script. Check for hardcoded Control assumptions in the editor and runtime.
-4. Allow plain Ruby helpers such as `demo/lib/movement.rb` via `require_relative`. Keep helpers out of the attachable script registry. Make helper edits and generated binding changes trigger rebuilds, including edits that leave the script list unchanged.
-5. Add a headless Ruby test that runs the moving node for a known duration at two fixed frame rates and checks its position within a tolerance. Verify a helper-only edit changes the result. Re-run the original counter test and check the editor can attach and reopen the Node2D script.
-
-The first milestone is complete when the moving example works without handwritten per-method bindings and both tests pass. Later priorities include physics callbacks, Input, signals, exported properties, build diagnostics, game exports and release benchmarks. Measure computation separately from the cost of calls into Godot. Performance relative to GDScript and C# remains unmeasured.
+Update the README and this context with discovered coverage, exclusions and verification results. Physics callbacks, signals, exports and comparative performance benchmarks are later milestones. Performance relative to GDScript or C# remains unmeasured.
 
 ## References
 

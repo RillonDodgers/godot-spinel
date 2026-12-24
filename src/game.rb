@@ -8,8 +8,10 @@ module Godot
   ffi_func :gs_set_script, [:str, :str], :void
   ffi_func :gs_quit, [:int], :void
 
+  ffi_func :gs_node2d_id, [:str], :uint64
+
   class Node
-    def initialize(path)
+    def initialize(path = ".")
       @path = path
     end
 
@@ -36,15 +38,21 @@ module Godot
     def set_script(path)
       Godot.gs_set_script(@path, path)
     end
-  end
 
-  class Control
+    def get_node_2d(path)
+      Godot::Node2D.new(path).__bind(Godot.gs_node2d_id(path))
+    end
+
     def get_node(path)
       Node.new(path)
     end
   end
 
   class SceneTree
+    def get_node_2d(path)
+      Godot::Node2D.new(path).__bind(Godot.gs_node2d_id(path))
+    end
+
     def get_node(path)
       Node.new(path)
     end
