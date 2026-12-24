@@ -1,28 +1,68 @@
-# Milestone 11 — Compilation performance and scalability
+# Milestone 11 — Simplification and developer experience
 
-**Next up · 11.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
+**Next up · 11.1** Give contributors one workflow from checkout through export. Keep F5, live reload and editor export working through the same build implementation. Finish this before measuring compiler performance.
+
+### 11.1 — Audit and baseline
+
+At `9f895bc`, mise pins tools but defines no tasks. The README combines a manual build, seven Python check programs, individual Godot invocations and an FPS loop. All 22 generator unit tests pass. Of 15 attached or SceneTree scripts in a development build, eight are fixtures (421 of 613 Ruby lines including helpers). Two hand-maintained exclusion lists still allow SignalProbe into the eight-script export.
+
+**Pass when** each subsystem below has a keep, move or remove decision and the final report compares commands, generated inputs and test results against this baseline.
+
+### 11.2 — Separate the demo and test projects
+
+Move checks, probe scripts, scenes and their UIDs together under tests. Install them in temporary projects only when needed. Delete both the Python and preset lists of test filenames. Extract disposable project setup from check_iteration and Godot assertions from check_exports. Share project setup with both benchmark drivers. Keep the Ruby, GDScript and C# comparison workloads and isolate mutable godot-cpp headers during profile switches.
+
+**Pass when** development and export select the same seven demo scripts, helpers still invalidate builds, and compiled probes, signal cleanup, resource lifetime and scene checks run outside the working demo.
+
+### 11.3 — Consolidate the build
+
+Replace shell argument handling and separate generator entry points with one Python driver for dependency setup, locking, selection, generation and native builds. Keep platform-specific linking, debug/release archives, mode caches and staged publication. Reduce public profiles from four to demo and expanded. Keep the intermediate binding batches in test fixtures. Clean only owned outputs, preserving downloaded dependencies, benchmark data and local SDKs.
+
+**Pass when** invalid options fail early, an unchanged build reuses artifacts, a profile switch and removal regenerate matching outputs, and failed or superseded builds preserve working gameplay.
+
+### 11.4 — Make daily operations discoverable
+
+Define build, play, editor, test, benchmark, coverage, export and clean in mise. Build before launch. Keep editor callbacks on the same driver. Replace the manual test recipe with a fail-fast runner covering generator tests, RBS, both family checks, Inspector, reload, streaming, movement and platformer at 30/60/120 FPS. Identify display and macOS requirements explicitly.
+
+**Pass when** each operation has one documented command, tests report skipped platform checks, and a failed check returns a failing status.
+
+### 11.5 — Review generation and runtime boundaries
+
+Use package imports consistently. Resolve bindings once per build for Ruby, C++, RBS and native dependencies. Keep candidate discovery, signature rendering and coverage separate where their rules differ. Preserve the GameAPI boundary in scripts.h, the language bridge in ruby.cpp, Ruby dispatch in game.rb and the exception and GC shims. Retain plugin debounce, digest checks and the export failure guard. These protect running scenes and previously exported apps.
+
+**Pass when** generated signatures agree, unchanged bindings survive gameplay edits, and real reload, failure recovery and standalone export checks pass without an ABI change.
+
+### 11.6 — Verify and document
+
+Lead the README with setup and daily commands. Move build internals to architecture notes, keep measured history in the roadmap and benchmark report, and retire outdated examples. Exercise a clean checkout, warm rebuild, coverage, regression suite and supported packaging. Record removals, remaining prerequisites and any unverified platforms.
+
+**Pass when** a contributor can build and test from the documented instructions without project-specific environment overrides or manual fixture setup.
+
+# Milestone 12 — Compilation performance and scalability
+
+**After consolidation · 12.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
 
 In the [Milestone 10 measurements](#build-cost), moving from 18 to 93 classes added 0.957 seconds to a gameplay edit. Spinel accounted for 0.956 seconds of that increase. Start by reproducing the gap across repeated runs before choosing an optimization.
 
-### 11.1 — Establish a repeatable baseline
+### 12.1 — Establish a repeatable baseline
 
 Measure clean builds, unchanged builds, gameplay edits, helper edits and Inspector default changes for both profiles. Separate binding generation, godot-cpp, Spinel, native compilation, linking and scene restart. Record compiler peak memory separately from Godot's runtime memory.
 
 **Pass when** one command produces comparable results with tool versions, machine details, cache state, sample counts, median and p95 edit latency.
 
-### 11.2 — Reduce the cost of gameplay edits
+### 12.2 — Reduce the cost of gameplay edits
 
 Profile how much work Spinel repeats for unchanged bindings. Investigate reuse or smaller compiler inputs while preserving the selected Ruby API, RBS and native ABI. The pinned compiler rejects combining `--incremental` with `--ext-init`.
 
 **Pass when** repeated measurements show a lower median expanded edit time and a smaller gap between profiles without slowing the demo beyond measured run-to-run variation. Unchanged builds must skip generation, compilation and linking.
 
-### 11.3 — Test scaling and cache invalidation
+### 12.3 — Test scaling and cache invalidation
 
 Vary binding count and gameplay script count independently in disposable projects. Exercise additions, deletions, renames, profile switches, failed builds and overlapping saves. Compare incremental results with clean builds.
 
 **Pass when** the report shows where time and memory grow, gameplay-only edits reuse the bridge, and every change produces the same observable behavior as a clean build. A failed or superseded build must leave the last working game available.
 
-### 11.4 — Verify the gains end to end
+### 12.4 — Verify the gains end to end
 
 Publish before-and-after timings, peak memory, binary sizes and coverage for both profiles. Measure save-to-first-tick latency during Play and check optimized export builds separately.
 
