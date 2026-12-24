@@ -1,6 +1,75 @@
+# Milestone 11 — Compilation performance and scalability
+
+**Next up · 11.1** Measure how compilation time grows as bindings and gameplay scripts increase. Prioritize the time from saving a Ruby file to the first physics tick running the new code.
+
+In the [Milestone 10 measurements](#build-cost), moving from 18 to 93 classes added 0.957 seconds to a gameplay edit. Spinel accounted for 0.956 seconds of that increase. Start by reproducing the gap across repeated runs before choosing an optimization.
+
+### 11.1 — Establish a repeatable baseline
+
+Measure clean builds, unchanged builds, gameplay edits, helper edits and Inspector default changes for both profiles. Separate binding generation, godot-cpp, Spinel, native compilation, linking and scene restart. Record compiler peak memory separately from Godot's runtime memory.
+
+**Pass when** one command produces comparable results with tool versions, machine details, cache state, sample counts, median and p95 edit latency.
+
+### 11.2 — Reduce the cost of gameplay edits
+
+Profile how much work Spinel repeats for unchanged bindings. Investigate reuse or smaller compiler inputs while preserving the selected Ruby API, RBS and native ABI. The pinned compiler rejects combining `--incremental` with `--ext-init`.
+
+**Pass when** repeated measurements show a lower median expanded edit time and a smaller gap between profiles without slowing the demo beyond measured run-to-run variation. Unchanged builds must skip generation, compilation and linking.
+
+### 11.3 — Test scaling and cache invalidation
+
+Vary binding count and gameplay script count independently in disposable projects. Exercise additions, deletions, renames, profile switches, failed builds and overlapping saves. Compare incremental results with clean builds.
+
+**Pass when** the report shows where time and memory grow, gameplay-only edits reuse the bridge, and every change produces the same observable behavior as a clean build. A failed or superseded build must leave the last working game available.
+
+### 11.4 — Verify the gains end to end
+
+Publish before-and-after timings, peak memory, binary sizes and coverage for both profiles. Measure save-to-first-tick latency during Play and check optimized export builds separately.
+
+**Pass when** the [regression suite](../README.md#run-the-tests) passes, including RBS, signal cleanup, resource ownership, reload, automatic reload and macOS export. Preserve scene replacement semantics. Live instance migration remains deferred.
+
 # Milestone 10 — Automate Godot API expansion
 
-**Next up · 10.1** Make it possible to enable a family of Godot classes through one selection policy. Start with 2D gameplay and UI classes that Ruby can already reach through the scene tree. Keep the [Milestone 9](#milestone-9--expand-godot-api-coverage) bindings working throughout.
+**10.1 complete.** The candidate report preserves the baseline and ranks compatible declarations by receiver family.
+
+**10.2 complete.** The demo selection builds the original 18 targets. An unchanged repeat skipped formatting, Spinel, native compilation and linking.
+
+**10.3 complete.** The UI batch added 33 methods, 15 properties and one signal. Polygon2D and RayCast2D added 45 methods and 17 properties. The five classes passed compiled gameplay and independent native checks across two scene instances. Exclusions include Range's private callback and float signal, Polygon2D paths and arrays, and ray APIs using Object, CollisionObject2D and RID.
+
+**10.4 complete.** Both the five-class probe and expanded build passed Ruby/RBS agreement, native state checks, signal disconnection, family removal and unchanged rebuilds. The demo regression suite passed, including automatic reload, macOS export, the native mouse check and gameplay at 30, 60 and 120 FPS. Both profiles passed 42 module swaps with GC and resource lifetime checks. The expanded profile also passed editor and CLI macOS exports, failure recovery and standalone launch after relocation. Reversing class and member order in the full API produced identical coverage reports for demo, probe and expanded builds.
+
+## Expanded build results
+
+The optional `expanded` profile adds **75 classes, 941 methods, 337 properties and 24 signals**. Each row is cumulative. Descendants with no declarations can still expose inherited bindings through typed lookup.
+
+| Batch | Classes | Methods | Properties | Signals |
+| --- | ---: | ---: | ---: | ---: |
+| Demo | 18 | 702 | 198 | 30 |
+| Meters | 21 | 735 | 213 | 31 |
+| Geometry | 23 | 780 | 230 | 31 |
+| Widgets | 67 | 1,275 | 413 | 50 |
+| World | 87 | 1,545 | 530 | 54 |
+| Services | 93 | 1,643 | 535 | 54 |
+
+The expanded build compiles Range, Container, BaseButton, Separator, PhysicsBody2D, Light2D and VisibleOnScreenNotifier2D families plus selected individual classes. Services include Time, Performance, Geometry2D, InputMap, TranslationServer and AudioServer. [Compiled probes](../tests/check_families.py) exercise representative classes, including GridContainer, Line2D, InputMap and Time. They do not exercise every emitted method.
+
+Expanded lookup names reserve four additional otherwise compatible methods and indirectly exclude two properties across the full API. This leaves 11,108 eligible methods and 3,278 eligible properties. Singleton signals lack an attachment owner. The report lists per-member exclusions and receiver limitations. Classes outside the selection still need compilation and lifetime checks.
+
+### Build cost
+
+Run `python3 -B benchmarks/profiles.py` after the first build. One Apple M1 Pro run with Godot 4.8 and Spinel 2026.12.22.1 produced the following results. Clean editor builds use fresh godot-cpp objects, bindings and game objects with local sources, the dumped API and the Spinel runtime archive already available. The edit changes the speed default from 360 to 380. Sizes are bytes. Peak RSS covers the entire headless Godot platformer check at 60 FPS, measured with macOS `time -l`. Small differences can reflect run-to-run noise.
+
+| Measurement | Demo | Expanded |
+| --- | ---: | ---: |
+| Clean editor build | 10.466 s | 18.165 s |
+| Unchanged | 0.128 s | 0.147 s |
+| Gameplay edit | 1.281 s | 2.238 s |
+| Spinel during edit | 0.765 s | 1.721 s |
+| libspinel.dylib | 1,561,168 | 2,410,560 |
+| libgame.dylib | 1,223,072 | 1,303,264 |
+| Peak RSS | 144,080,896 | 144,211,968 |
+
+The demo remains the default because the expanded build adds about one second per edit. Both profiles preserve the integer getter import subset and the original resource ownership rules.
 
 ## Starting point
 
@@ -13,7 +82,7 @@ Run `./build.sh --coverage` and inspect `build/coverage.txt`. The Godot 4.8 base
 | Properties | 4,270 | 3,280 | 198 | 3,082 |
 | Signals | 518 | 251 | 30 | 221 |
 
-## Implementation order and acceptance checks
+## Original implementation order and acceptance checks
 
 ### 10.1 — Generate a candidate report
 
@@ -23,7 +92,7 @@ Extend [coverage discovery](../src/api_coverage.py) to classify each candidate b
 
 ### 10.2 — Drive generation and native compilation from one selection
 
-Replace the duplicated class lists in [the generator](../src/bindings.py) and [native profile](../src/profile.json) with one resolved selection. Preserve the bridge’s required native classes. Generate the build profile before godot-cpp runs, including ancestors and enum dependencies. Feed the same selection into coverage, Ruby, C++, RBS and typed lookup. Keep script attachment eligibility separate from lookup eligibility.
+Replace the duplicated class lists in [the generator](../src/bindings.py) and native profile with [one resolved selection](../src/selection.py). Preserve the bridge’s required native classes. Generate the build profile before godot-cpp runs, including ancestors and enum dependencies. Feed the same selection into coverage, Ruby, C++, RBS and typed lookup. Keep script attachment eligibility separate from lookup eligibility.
 
 **Pass when** the original 18 targets build with unchanged public behavior, one selection change updates every affected output, and an unchanged build regenerates and recompiles nothing. Test additions, removals, naming collisions and cache invalidation.
 
