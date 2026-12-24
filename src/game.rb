@@ -48,7 +48,20 @@ module Godot
     end
   end
 
+  ffi_func :gs_export_float, [:uint64, :int, :int], :double
+  ffi_func :gs_export_int, [:uint64, :int, :int], :int64
+  ffi_func :gs_export_bool, [:uint64, :int, :int], :int
+  ffi_func :gs_export_string, [:uint64, :int, :int], :str
+  ffi_func :gs_set_export_float, [:uint64, :int, :int, :double], :void
+  ffi_func :gs_set_export_int, [:uint64, :int, :int, :int64], :void
+  ffi_func :gs_set_export_bool, [:uint64, :int, :int, :int], :void
+  ffi_func :gs_set_export_string, [:uint64, :int, :int, :str], :void
+
   class CanvasItem
+    # Declarations are compiled to accessors and native metadata by generate.py.
+    def self.export(name, default:)
+    end
+
     def __emit(token, argument)
       @connections[token].dispatch(argument)
     end

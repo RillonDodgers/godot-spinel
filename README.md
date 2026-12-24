@@ -36,6 +36,29 @@ class Status < Godot::Control
 end
 ```
 
+## Inspector properties
+
+Open `platformer.tscn`, select **Player**, change **Speed** from 360 to 180, save and press F5. The player moves at half speed. Inspector overrides are stored per node in the scene. Changing just a value needs no Ruby compilation.
+
+```ruby
+class PlatformPlayer < Godot::CharacterBody2D
+  export :speed, default: 360.0
+  export :jump_force, default: 760.0
+  export :gravity, default: 1700.0
+end
+```
+
+Use `speed` to read a property and `self.speed = 400.0` to change it at runtime. Scene overrides are available by `_ready`. Declare one export per line in the class body, with a literal decimal float, integer, boolean or plain quoted string. Names must be unique and avoid inherited Godot members and Ruby helpers. After adding or changing declarations, run `./build.sh` and restart the editor to load the new property definitions.
+
+| Scene | Node | Properties |
+| --- | --- | --- |
+| `platformer.tscn` | Player | Speed, Jump Force, Gravity |
+| `platformer.tscn` | Platformer | Platform Spacing, Platform Height, Platforms Per Section, Score Prefix |
+| `coin.tscn` | Coin | Coin Value |
+| `hazard.tscn` | Hazard | Restart From Start |
+
+Generation clamps the platform count to 0–6, base height to 60–220 pixels, and spacing to fit the section. The hazard checkbox switches respawn from the current section to the beginning of the level.
+
 ## Ruby helpers and movement
 
 ```ruby
@@ -77,6 +100,8 @@ To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `sr
 ```sh
 python3 -B -m unittest discover -s tests
 ./build.sh
+python3 tests/check_exports.py
+mise exec -- godot --headless --path demo --script check_exports.rb
 mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
 mise exec -- godot --headless --path demo --script check_stream.rb --fixed-fps 60
@@ -86,7 +111,7 @@ for fps in 30 120; do
 done
 ```
 
-The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The four Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+Run the tests with the demo scenes at their checked-in defaults. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## How it works
 
@@ -98,4 +123,4 @@ The generator tests use synthetic API data. The GDScript platformer test drives 
 
 ## Prototype limits
 
-Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, exports and debugging remain open.
+Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, standalone game exports and debugging remain open.

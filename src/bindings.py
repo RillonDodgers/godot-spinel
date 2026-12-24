@@ -232,7 +232,20 @@ def emit_value_type(conv, builtin, ffi, ruby):
 
 
 def generate_bindings(update):
-    generate(json.loads(Path("build/extension_api.json").read_text()), update)
+    api = json.loads(Path("build/extension_api.json").read_text())
+    generate(api, update)
+    classes = index(api["classes"])
+    reserved = {}
+    for base in BASES:
+        names = {"export"}
+        owner = base
+        while owner:
+            cls = classes[owner]
+            for key in ("methods", "properties", "signals"):
+                names.update(member["name"] for member in cls.get(key, []))
+            owner = cls.get("inherits")
+        reserved[base] = names
+    return reserved
 
 
 def generate(api, update):

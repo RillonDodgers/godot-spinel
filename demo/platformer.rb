@@ -1,9 +1,15 @@
 class Platformer < Godot::Node2D
+  export :platform_spacing, default: 250
+  export :platform_height, default: 108
+  export :platforms_per_section, default: 4
+  export :score_prefix, default: ""
+
   def initialize
 	@sections = {}
 	@collected = {}
 	@center = -1
-	@displayed = 0
+	@score = 0
+	@displayed = -1
   end
 
   def _ready
@@ -14,14 +20,16 @@ class Platformer < Godot::Node2D
   def _physics_process(delta)
 	center = (@player.position.x / 1280.0).to_i
 	stream(center) if center != @center
-	if @displayed != @collected.length
-	  @displayed = @collected.length
-	  get_node("HUD/Score").text = @displayed.to_s
+	if @displayed != @score
+	  @displayed = @score
+	  get_node("HUD/Score").text = score_prefix + @score.to_s
 	end
   end
 
-  def collect(key)
+  def collect(key, value)
+	return if @collected[key]
 	@collected[key] = true
+	@score += value
   end
 
   def stream(center)
@@ -45,9 +53,13 @@ class Platformer < Godot::Node2D
 	@sections[index] = section
 	# Deterministic offsets keep the same route when the player backtracks.
 	seed = (index * 7919) % 101
-	4.times do |step|
-	  x = 340 + step * 250 + (seed * (step + 1)) % 31
-	  height = 108 + (seed * (step + 3)) % 24
+	# Keep platform centers inside their section and prevent duplicate coin keys.
+	count = platforms_per_section.clamp(0, 6)
+	max_spacing = count > 1 ? 825 / (count - 1) : 825
+	spacing = platform_spacing.clamp(164, max_spacing)
+	count.times do |step|
+	  x = 340 + step * spacing + (seed * (step + 1)) % 31
+	  height = platform_height.clamp(60, 220) + (seed * (step + 3)) % 24
 	  # Vary the route, with adjacent rises below the player's jump height.
 	  if seed % 3 == 0
 		height += 102 if step == 1 || step == 3

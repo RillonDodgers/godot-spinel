@@ -127,6 +127,15 @@ extern "C" void gs_quit(int code) {
     tree->quit(code);
 }
 
+struct Export {
+    PropertyInfo property;
+    Variant initial;
+
+    Export(const char *name, const Variant &value) :
+        property(value.get_type(), name, PROPERTY_HINT_NONE, "",
+                 PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SCRIPT_VARIABLE), initial(value) {}
+};
+
 struct ScriptInfo {
     const char *path;
     const char *base;
@@ -134,6 +143,7 @@ struct ScriptInfo {
     bool has_start;
     bool processes;
     bool physics;
+    std::vector<Export> (*make_exports)();
 
     int arity(const StringName &method) const {
         if (method == StringName("_spinel_signal")) return 2;
@@ -160,9 +170,37 @@ static PackedStringArray extensions() {
 class RubyScript : public ScriptExtension {
     GDCLASS(RubyScript, ScriptExtension)
     String source;
+    // Construct Godot values only after extension initialization. The metadata
+    // stays immutable while this script resource has live instances.
+    mutable bool exports_loaded = false;
+    mutable std::vector<Export> exports;
+    mutable std::vector<GDExtensionPropertyInfo> properties;
+
 protected:
     static void _bind_methods() {}
 public:
+    const std::vector<Export> &get_exports() const {
+        if (!exports_loaded && !get_path().is_empty()) {
+            const auto *info = find_script(get_path());
+            exports_loaded = true;
+            if (info && info->make_exports) {
+                exports = info->make_exports();
+                for (const auto &item : exports)
+                    properties.push_back(item.property._to_gdextension());
+            }
+        }
+        return exports;
+    }
+    const GDExtensionPropertyInfo *property_list(uint32_t *count) const {
+        *count = get_exports().size();
+        return properties.data();
+    }
+    int export_index(const StringName &name) const {
+        const auto &items = get_exports();
+        for (size_t i = 0; i < items.size(); i++)
+            if (items[i].property.name == name) return int(i);
+        return -1;
+    }
     bool _can_instantiate() const override {
         return !Engine::get_singleton()->is_editor_hint() && find_script(get_path());
     }
@@ -182,7 +220,14 @@ public:
     ScriptLanguage *_get_language() const override { return language; }
     void *_instance_create(Object *obj) const override;
     void *_placeholder_instance_create(Object *obj) const override {
-        return gdextension_interface::placeholder_script_instance_create(language->_owner, _owner, obj->_owner);
+        auto *placeholder = gdextension_interface::placeholder_script_instance_create(language->_owner, _owner, obj->_owner);
+        if (placeholder && !get_exports().empty()) {
+            auto list = _get_script_property_list();
+            Dictionary defaults;
+            for (const auto &item : exports) defaults[item.property.name] = item.initial;
+            gdextension_interface::placeholder_script_instance_update(placeholder, list._native_ptr(), defaults._native_ptr());
+        }
+        return placeholder;
     }
     bool _instance_has(Object *obj) const override {
         return obj && Object::cast_to<RubyScript>((Object *)obj->get_script()) == this;
@@ -216,11 +261,18 @@ public:
     bool _is_abstract() const override { return {}; }
     bool _has_script_signal(const StringName &p_signal) const override { return {}; }
     TypedArray<Dictionary> _get_script_signal_list() const override { return {}; }
-    bool _has_property_default_value(const StringName &p_property) const override { return {}; }
-    Variant _get_property_default_value(const StringName &p_property) const override { return {}; }
+    bool _has_property_default_value(const StringName &name) const override { return export_index(name) >= 0; }
+    Variant _get_property_default_value(const StringName &name) const override {
+        int index = export_index(name);
+        return index < 0 ? Variant() : exports[index].initial;
+    }
     void _update_exports() override { }
     TypedArray<Dictionary> _get_script_method_list() const override { return {}; }
-    TypedArray<Dictionary> _get_script_property_list() const override { return {}; }
+    TypedArray<Dictionary> _get_script_property_list() const override {
+        TypedArray<Dictionary> list;
+        for (const auto &item : get_exports()) list.append(Dictionary(item.property));
+        return list;
+    }
     int32_t _get_member_line(const StringName &p_member) const override { return {}; }
     Dictionary _get_constants() const override { return {}; }
     TypedArray<StringName> _get_members() const override { return {}; }
@@ -378,6 +430,11 @@ struct Instance {
     int64_t id;
 
     std::vector<Connection> connections;
+    std::vector<Variant> values;
+
+    int slot(const void *name) const {
+        return script->export_index(*static_cast<const StringName *>(name));
+    }
 
     bool send(Event event, double delta = 0, int token = 0, int64_t argument = 0) {
         Instance *previous_instance = active_instance;
@@ -390,6 +447,48 @@ struct Instance {
         return ok;
     }
 };
+// Resolve the receiving node, including cross-script calls. During initialize
+// Godot has not attached its ScriptInstance yet, so use the active attachment.
+static Variant *export_value(uint64_t id, int script, int slot) {
+    Object *owner = ObjectDB::get_instance(id);
+    ERR_FAIL_NULL_V(owner, nullptr);
+    auto *instance = owner == current ? active_instance :
+        static_cast<Instance *>(gdextension_interface::object_get_script_instance(owner->_owner, language->_owner));
+    ERR_FAIL_NULL_V(instance, nullptr);
+    ERR_FAIL_COND_V(instance->info - scripts != script, nullptr);
+    ERR_FAIL_INDEX_V(slot, int(instance->values.size()), nullptr);
+    return &instance->values[slot];
+}
+
+extern "C" double gs_export_float(uint64_t id, int script, int slot) {
+    auto *v = export_value(id, script, slot);
+    return v ? double(*v) : 0.0;
+}
+extern "C" int64_t gs_export_int(uint64_t id, int script, int slot) {
+    auto *v = export_value(id, script, slot);
+    return v ? int64_t(*v) : 0;
+}
+extern "C" int gs_export_bool(uint64_t id, int script, int slot) {
+    auto *v = export_value(id, script, slot);
+    return v && bool(*v);
+}
+extern "C" const char *gs_export_string(uint64_t id, int script, int slot) {
+    auto *v = export_value(id, script, slot);
+    return v ? as_utf8(String(*v)) : "";
+}
+extern "C" void gs_set_export_float(uint64_t id, int script, int slot, double value) {
+    if (auto *v = export_value(id, script, slot)) *v = value;
+}
+extern "C" void gs_set_export_int(uint64_t id, int script, int slot, int64_t value) {
+    if (auto *v = export_value(id, script, slot)) *v = value;
+}
+extern "C" void gs_set_export_bool(uint64_t id, int script, int slot, int value) {
+    if (auto *v = export_value(id, script, slot)) *v = value != 0;
+}
+extern "C" void gs_set_export_string(uint64_t id, int script, int slot, const char *value) {
+    if (auto *v = export_value(id, script, slot)) *v = String::utf8(value);
+}
+
 // Godot retains only a callable on the owner and a small slot number.
 // The GC-traced Ruby attachment retains the actual block.
 extern "C" int gs_connect(uint64_t owner, const char *name, int count, int token) {
@@ -462,6 +561,51 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
 
 static GDExtensionScriptInstanceInfo3 callbacks() {
     GDExtensionScriptInstanceInfo3 info{};
+    info.get_property_list_func = [](void *data, uint32_t *count) {
+        return static_cast<Instance *>(data)->script->property_list(count);
+    };
+    // Property descriptors and their string storage belong to the script resource.
+    info.free_property_list_func = [](void *, const GDExtensionPropertyInfo *, uint32_t) {};
+    info.get_property_type_func = [](void *data, const void *name, GDExtensionBool *valid) {
+        auto *instance = static_cast<Instance *>(data);
+        int slot = instance->slot(name);
+        if (valid) *valid = slot >= 0;
+        return slot < 0 ? GDEXTENSION_VARIANT_TYPE_NIL : GDExtensionVariantType(instance->values[slot].get_type());
+    };
+    info.get_func = [](void *data, const void *name, void *out) -> GDExtensionBool {
+        auto *instance = static_cast<Instance *>(data);
+        int slot = instance->slot(name);
+        if (slot < 0) return false;
+        *static_cast<Variant *>(out) = instance->values[slot];
+        return true;
+    };
+    info.set_func = [](void *data, const void *name, const void *input) -> GDExtensionBool {
+        auto *instance = static_cast<Instance *>(data);
+        int slot = instance->slot(name);
+        if (slot < 0) return false;
+        const Variant &value = *static_cast<const Variant *>(input);
+        auto &dest = instance->values[slot];
+        if (dest.get_type() == value.get_type()) dest = value;
+        else if (dest.get_type() == Variant::FLOAT && value.get_type() == Variant::INT) dest = double(value);
+        else return false;
+        return true;
+    };
+    info.property_can_revert_func = [](void *data, const void *name) -> GDExtensionBool {
+        return static_cast<Instance *>(data)->slot(name) >= 0;
+    };
+    info.property_get_revert_func = [](void *data, const void *name, void *out) -> GDExtensionBool {
+        auto *instance = static_cast<Instance *>(data);
+        int slot = instance->slot(name);
+        if (slot < 0) return false;
+        *static_cast<Variant *>(out) = instance->script->get_exports()[slot].initial;
+        return true;
+    };
+    info.get_property_state_func = [](void *data, GDExtensionScriptInstancePropertyStateAdd add, void *context) {
+        auto *instance = static_cast<Instance *>(data);
+        const auto &items = instance->script->get_exports();
+        for (size_t i = 0; i < items.size(); i++)
+            add(items[i].property.name._native_ptr(), &instance->values[i], context);
+    };
     info.get_owner_func = [](void *data) -> void * { return static_cast<Instance *>(data)->owner->_owner; };
     info.get_script_func = [](void *data) -> void * { return static_cast<Instance *>(data)->script->_owner; };
     info.get_language_func = [](void *) -> void * { return language->_owner; };
@@ -491,6 +635,7 @@ void *RubyScript::_instance_create(Object *obj) const {
     static const auto info = callbacks();
     static int64_t next_id = 0;
     auto *instance = new Instance{obj, Ref<RubyScript>(const_cast<RubyScript *>(this)), script, ++next_id};
+    for (const auto &item : get_exports()) instance->values.push_back(item.initial);
     if (!instance->send(ATTACH)) {
         delete instance;
         return nullptr;

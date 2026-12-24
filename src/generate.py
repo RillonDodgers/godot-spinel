@@ -3,7 +3,8 @@ from hashlib import sha256
 from pathlib import Path
 import re
 import sys
-from bindings import BASES, generate_bindings
+from bindings import BASES, RESERVED, generate_bindings
+from exports import parse_exports
 
 def update(path, text):
     file = Path(path)
@@ -11,7 +12,7 @@ def update(path, text):
         file.write_text(text)
 
 def generate():
-    generate_bindings(update)
+    reserved = generate_bindings(update)
     scripts = []
     sources = sha256()
     for file in sorted(Path("demo").rglob("*.rb")):
@@ -32,11 +33,23 @@ def generate():
         if any(name == s[1] for s in scripts):
             sys.exit(f"{file}: duplicate class {name}")
         methods = set(re.findall(r"^\s*def\s+(_\w+)\b", source, re.M))
-        scripts.append((path, name, base, methods))
+        try:
+            exports = parse_exports(source, file, RESERVED | reserved[base])
+        except ValueError as error:
+            sys.exit(str(error))
+        if exports and base == "SceneTree":
+            sys.exit(f"{file}: exports require an attached node")
+        scripts.append((path, name, base, methods, exports))
 
     update("build/ruby-sources.sha256", sources.hexdigest() + "\n")
     lines = ['require_relative "./bindings"', 'require_relative "../src/game"']
     lines.extend(f'require_relative "../demo/{p.with_suffix("")}"' for p, *_ in scripts)
+    for i, (_, name, _, _, exports) in enumerate(scripts):
+        if exports:
+            lines.append(f"class {name}")
+            for slot, prop in enumerate(exports):
+                lines.extend(prop.accessors(i, slot))
+            lines.append("end")
     # Spinel marks global hashes as GC roots. Each attachment owns one entry.
     lines.extend(f"$instances_{i} = {{}}" for i in range(len(scripts)))
     lines += ["$node_scripts = {}", "module Game", "  #: (Integer, Integer, Integer, Float, Integer, Integer) -> Integer",
@@ -44,7 +57,7 @@ def generate():
     if not scripts:
         lines.append("    when -1 then nil")
     table = ["static const ScriptInfo scripts[] = {"]
-    for i, (path, name, base, methods) in enumerate(scripts):
+    for i, (path, name, base, methods, exports) in enumerate(scripts):
         start = "_initialize" if base == "SceneTree" else "_ready"
         slot = f"$instances_{i}[id]"
         bind = ".__bind(Godot.gs_current_id)" if base != "SceneTree" else ""
@@ -62,7 +75,9 @@ def generate():
         if "_physics_process" in methods:
             lines.append(f"      when 4 then {slot}._physics_process(delta)")
         lines.append("      end")
-        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, {int("_process" in methods)}, {int("_physics_process" in methods)}}},')
+        defaults = ", ".join(prop.cpp() for prop in exports)
+        factory = f"[]() {{ return std::vector<Export>{{{defaults}}}; }}" if exports else "nullptr"
+        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, {int("_process" in methods)}, {int("_physics_process" in methods)}, {factory}}},')
     counts = " + ".join(f"$instances_{i}.length" for i in range(len(scripts)))
     lines += ["    end", "    0", "  end", "  def self.instance_count", "    " + (counts or "0"), "  end", "end"]
     update("build/entry.rb", "\n".join(lines) + "\n")
