@@ -82,6 +82,7 @@ extern "C" void gs_set_script(const char *path, const char *resource) {
     ERR_FAIL_COND(script.is_null());
     node->set_script(script);
     node->set_process(node->has_method("_process"));
+    node->set_physics_process(node->has_method("_physics_process"));
 }
 extern "C" int gs_add_scene(const char *path, const char *name) {
     auto *tree = Object::cast_to<SceneTree>(current);
@@ -106,9 +107,11 @@ struct ScriptInfo {
     const char *start;
     bool has_start;
     bool processes;
+    bool physics;
 
     int arity(const StringName &method) const {
         if (has_start && method == StringName(start)) return 0;
+        if (physics && method == StringName("_physics_process")) return 1;
         if (processes && method == StringName("_process")) return 1;
         return -1;
     }
@@ -212,7 +215,8 @@ public:
         script.instantiate();
         String klass = name.to_pascal_case();
         if (klass.is_empty()) klass = "Main";
-        String base = ClassDB::is_parent_class(parent, "Node2D") ? "Node2D" : "Control";
+        String base = ClassDB::is_parent_class(parent, "CharacterBody2D") ? "CharacterBody2D" :
+                      ClassDB::is_parent_class(parent, "Node2D") ? "Node2D" : "Control";
         script->_set_source_code("class " + klass + " < Godot::" + base + "\n  def _ready\n  end\nend\n");
         return script;
     }
@@ -252,7 +256,13 @@ public:
     bool _overrides_external_editor() override { return {}; }
     ScriptLanguage::ScriptNameCasing _preferred_file_name_casing() const override { return {}; }
     Dictionary _complete_code(const String &p_code, const String &p_path, Object *) const override { return {}; }
-    Dictionary _lookup_code(const String &p_code, const String &p_symbol, const String &p_path, Object *) const override { return {}; }
+    Dictionary _lookup_code(const String &, const String &, const String &, Object *) const override {
+        // Godot validates both fields even when symbol lookup is unavailable.
+        Dictionary reply;
+        reply["result"] = ERR_UNAVAILABLE;
+        reply["type"] = LOOKUP_RESULT_SCRIPT_LOCATION;
+        return reply;
+    }
     void _add_global_constant(const StringName &p_name, const Variant &p_value) override { }
     void _add_named_global_constant(const StringName &p_name, const Variant &p_value) override { }
     void _remove_named_global_constant(const StringName &p_name) override { }
@@ -326,7 +336,7 @@ public:
 };
 
 // Numeric events match the dispatch cases generated in generate.py.
-enum Event { ATTACH, DETACH, START, PROCESS };
+enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS };
 struct Instance {
     Object *owner;
     Ref<RubyScript> script;
@@ -372,7 +382,9 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
         delta = double(arg);
     }
     auto *tree = Object::cast_to<SceneTree>(instance->owner);
-    if (!instance->send(count ? PROCESS : START, delta) && tree) tree->quit(1);
+    Event event = count ? PROCESS : START;
+    if (*static_cast<const StringName *>(name) == StringName("_physics_process")) event = PHYSICS;
+    if (!instance->send(event, delta) && tree) tree->quit(1);
     if (tree && count) output = false;
 }
 

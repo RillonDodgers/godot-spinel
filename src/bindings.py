@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import re
 
-BASES = ("Control", "Node2D", "SceneTree")
-TARGETS = ("Node2D",)
+BASES = ("Control", "Node2D", "CharacterBody2D", "SceneTree")
+TARGETS = ("CanvasItem", "Node2D", "CollisionObject2D", "PhysicsBody2D",
+           "CharacterBody2D", "Input", "Engine")
 
 # Ruby keywords, core object operations and handwritten helpers in game.rb.
 RESERVED = set("""
@@ -26,9 +27,26 @@ class Conversion:
     fallback: str
     fields: tuple = ()
     buffer: str = ""
+    ffi: str = ""
+    component: str = "float"
+
+    def ruby_arg(self, name):
+        return f"({name} ? 1 : 0)" if self.native == "bool" else name
+
+    def cpp_arg(self, name):
+        if self.ffi == "str":
+            return f"{self.native}(String::utf8({name}))"
+        return name
 
 
 TYPES = {
+    "bool": Conversion("bool", "int", "0"),
+    "int": Conversion("int64_t", "int64_t", "0", ffi="int64"),
+    "String": Conversion("String", "const char *", '""', ffi="str"),
+    "StringName": Conversion("StringName", "const char *", '""', ffi="str"),
+    "Vector2i": Conversion("Vector2i", "double", "Vector2i()", ("x", "y"), "v2i_out", component="int"),
+    "Vector3": Conversion("Vector3", "double", "Vector3()", ("x", "y", "z"), "v3_out"),
+    "Color": Conversion("Color", "double", "Color()", ("r", "g", "b", "a"), "color_out"),
     "float": Conversion("double", "double", "0.0"),
     "Vector2": Conversion("Vector2", "double", "Vector2()", ("x", "y"), "vector_out"),
 }
@@ -38,6 +56,15 @@ TYPES = {
 class Signature:
     arguments: tuple
     result: str
+    defaults: tuple = ()
+
+
+def literal_default(kind, value):
+    if kind == "bool":
+        return value in ("true", "false")
+    if kind == "int":
+        return bool(re.fullmatch(r"-?(0|[1-9][0-9]*)", value))
+    return kind == "float" and bool(re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?", value))
 
 
 def index(items):
@@ -55,9 +82,14 @@ def method_error(method, signature):
     for flag in ("is_static", "is_virtual", "is_vararg"):
         if method.get(flag):
             return flag[3:]
+    optional = False
     for arg in method.get("arguments", []):
         if "default_value" in arg:
-            return f"default argument {arg['name']}"
+            optional = True
+            if not literal_default(arg["type"], arg["default_value"]):
+                return f"default argument {arg['name']}"
+        elif optional:
+            return "required argument after default"
         if arg["type"] not in TYPES:
             return f"unsupported argument {arg['name']} ({arg['type']})"
     if signature.result != "void" and signature.result not in TYPES:
@@ -84,8 +116,10 @@ def discover(cls):
     methods, properties, skipped = {}, {}, []
     for method in sorted(cls.get("methods", []), key=lambda m: m["name"]):
         name = method["name"]
-        signature = Signature(tuple(a["type"] for a in method.get("arguments", [])),
-                              method.get("return_value", {"type": "void"})["type"])
+        args = method.get("arguments", [])
+        signature = Signature(tuple(a["type"] for a in args),
+                              method.get("return_value", {"type": "void"})["type"],
+                              tuple(a["default_value"] for a in args if "default_value" in a))
         reason = name_error(name) or method_error(method, signature)
         if name in methods:
             reason = "duplicate method"
@@ -106,21 +140,26 @@ def discover(cls):
     return methods, properties, skipped
 
 
-def emit_method(owner, name, signature, ffi, cpp):
+def emit_method(owner, name, signature, ffi, cpp, singleton):
     symbol = f"gs_{owner.lower()}_{name}"
-    params = ["uint64_t id"]
-    types = [":uint64"]
-    values = ["@native_id || Godot.gs_current_id"]
+    params, types, values = [], [], []
+    if singleton:
+        receiver = f"{owner}::get_singleton()"
+    else:
+        receiver = f"Object::cast_to<{owner}>(ObjectDB::get_instance(id))"
+        params.append("uint64_t id")
+        types.append(":uint64")
+        values.append("@native_id || Godot.gs_current_id")
     native = []
     # Positional names avoid Godot arguments shadowing ABI parameters or keywords.
     args = [f"arg{i}" for i in range(len(signature.arguments))]
     for key, kind in zip(args, signature.arguments):
         conv = TYPES[kind]
         parts = [f"{key}_{f}" for f in conv.fields] or [key]
-        values.extend([f"{key}.{f}" for f in conv.fields] or [key])
-        native.append(f'{conv.native}({", ".join(parts)})' if conv.fields else key)
+        values.extend([f"{key}.{f}" for f in conv.fields] or [conv.ruby_arg(key)])
+        native.append(f'{conv.native}({", ".join(parts)})' if conv.fields else conv.cpp_arg(key))
         params.extend(f"{conv.abi} {p}" for p in parts)
-        types.extend([f":{conv.abi}"] * len(parts))
+        types.extend([f":{conv.ffi or conv.abi}"] * len(parts))
 
     result = None if signature.result == "void" else TYPES[signature.result]
     if result and result.fields:
@@ -128,14 +167,21 @@ def emit_method(owner, name, signature, ffi, cpp):
         values.append(f"Godot.{result.buffer}")
         types.append(":ptr")
     ret = result.abi if result and not result.fields else "void"
-    ffi.append(f'  ffi_func :{symbol}, [{", ".join(types)}], :{ret}')
-    ruby = [f'    def {name}({", ".join(args)})',
-            f'      Godot.{symbol}({", ".join(values)})']
+    ffi_ret = (result.ffi or ret) if result else ret
+    ffi.append(f'  ffi_func :{symbol}, [{", ".join(types)}], :{ffi_ret}')
+    for i, default in enumerate(signature.defaults, len(args) - len(signature.defaults)):
+        args[i] += f" = {default}"
+    prefix = "self." if singleton else ""
+    comparison = " != 0" if signature.result == "bool" else ""
+    ruby = [f'    def {prefix}{name}({", ".join(args)})',
+            f'      Godot.{symbol}({", ".join(values)}){comparison}']
     cpp.extend([f'extern "C" {ret} {symbol}({", ".join(params)}) {{',
-                f'    auto *self = Object::cast_to<{owner}>(ObjectDB::get_instance(id));'])
+                f'    auto *self = {receiver};'])
     call = f'self->{name}({", ".join(native)})'
+    if result and result.ffi == "str":
+        call = f"as_utf8(String({call}))"
     if result and result.fields:
-        fields = ", ".join(f"value.{f}" for f in result.fields)
+        fields = ", ".join(f"double(value.{f})" for f in result.fields)
         cpp.extend([f"    {result.native} value = self ? {call} : {result.fallback};",
                     f"    {result.abi} parts[] = {{{fields}}};",
                     "    std::memcpy(out, parts, sizeof(parts));",
@@ -151,19 +197,20 @@ def emit_method(owner, name, signature, ffi, cpp):
 
 
 def emit_value_type(conv, builtin, ffi, ruby):
-    members = builtin["members"]
+    members = builtin["members"][:len(conv.fields)]
+    cast = "to_i" if conv.component == "int" else "to_f"
     fields = conv.fields
-    if (tuple(m["name"] for m in members) != fields or any(m["type"] != "float" for m in members)
+    if (tuple(m["name"] for m in members) != fields or any(m["type"] != conv.component for m in members)
             or not any(c.get("arguments") == members for c in builtin["constructors"])):
         raise ValueError(f"Unsupported {conv.native} layout or constructor")
     ffi.append(f"  ffi_buffer :{conv.buffer}, {8 * len(fields)}")
     ffi.extend(f"  ffi_read_f64 :read_{conv.buffer}_{f}, {8*i}" for i, f in enumerate(fields))
     ruby.extend([f"  class {conv.native}", f'    def initialize({", ".join(fields)})'])
-    ruby.extend(f"      @{f} = {f}.to_f" for f in fields)
+    ruby.extend(f"      @{f} = {f}.{cast}" for f in fields)
     ruby.append("    end")
     for f in fields:
         ruby.extend([f"    def {f}", f"      @{f}", "    end",
-                     f"    def {f}=(value)", f"      @{f} = value.to_f", "    end"])
+                     f"    def {f}=(value)", f"      @{f} = value.{cast}", "    end"])
     ruby.append("  end")
 
 
@@ -179,6 +226,7 @@ def generate(api, update):
     for name, conv in TYPES.items():
         if conv.fields:
             emit_value_type(conv, builtins[name], ffi, ruby)
+    singletons = {entry["type"] for entry in api.get("singletons", [])}
     cpp = []
     emitted = set()
     report = []
@@ -192,18 +240,24 @@ def generate(api, update):
             emit(parent)
         emitted.add(owner)
         ruby.append(f"  class {owner}" + (f" < {parent}" if parent else ""))
-        if owner == "Node2D":
+        if owner == "CanvasItem":
             ruby.extend(["    def __bind(id)", "      @native_id = id", "      self", "    end"])
         if owner in TARGETS:
+            header = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", owner)
+            header = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", header)
+            header = header.replace("2_D", "2D").replace("3_D", "3D").lower()
+            cpp.append(f"#include <godot_cpp/classes/{header}.hpp>")
+            singleton = owner in singletons
+            prefix = "self." if singleton else ""
             methods, properties, skipped = discover(cls)
             report.extend(skipped)
             for name, signature in methods.items():
-                ruby.extend(emit_method(owner, name, signature, ffi, cpp))
+                ruby.extend(emit_method(owner, name, signature, ffi, cpp, singleton))
             for key, (getter, setter) in properties.items():
                 if key != getter:
-                    ruby.extend([f"    def {key}", f"      {getter}()", "    end"])
+                    ruby.extend([f"    def {prefix}{key}", f"      {getter}()", "    end"])
                 if setter:
-                    ruby.extend([f"    def {key}=(value)", f"      {setter}(value)", "    end"])
+                    ruby.extend([f"    def {prefix}{key}=(value)", f"      {setter}(value)", "    end"])
         ruby.append("  end")
 
     for base in BASES + TARGETS:

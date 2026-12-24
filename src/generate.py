@@ -47,19 +47,28 @@ def generate():
     for i, (path, name, base, methods) in enumerate(scripts):
         start = "_initialize" if base == "SceneTree" else "_ready"
         slot = f"$instances_{i}[id]"
-        bind = ".__bind(Godot.gs_current_id)" if base == "Node2D" else ""
+        bind = ".__bind(Godot.gs_current_id)" if base != "SceneTree" else ""
         lines += [f"    when {i}", "      case event", f"      when 0 then {slot} = {name}.new{bind}",
                   f"      when 1 then $instances_{i}.delete(id)"]
         if start in methods:
             lines.append(f"      when 2 then {slot}.{start}")
         if "_process" in methods:
             lines.append(f"      when 3 then {slot}._process(delta)")
+        if "_physics_process" in methods:
+            lines.append(f"      when 4 then {slot}._physics_process(delta)")
         lines.append("      end")
-        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, {int("_process" in methods)}}},')
+        table.append(f'    {{"res://{path}", "{base}", "{start}", {int(start in methods)}, {int("_process" in methods)}, {int("_physics_process" in methods)}}},')
     counts = " + ".join(f"$instances_{i}.length" for i in range(len(scripts)))
     lines += ["    end", "    0", "  end", "  def self.instance_count", "    " + (counts or "0"), "  end", "end"]
     update("build/entry.rb", "\n".join(lines) + "\n")
     update("build/scripts.inc", "\n".join(table + ["};", ""]))
 
 if __name__ == "__main__":
-    generate()
+    if sys.argv[1:] == ["--coverage"]:
+        import json
+        from api_coverage import coverage
+        summary, report = coverage(json.loads(Path("build/extension_api.json").read_text()))
+        update("build/coverage.txt", report)
+        print(summary, "Full report in build/coverage.txt", sep="\n")
+    else:
+        generate()

@@ -6,6 +6,14 @@ exec 9>build/build.lock
 # Lock the inherited descriptor for the lifetime of this shell (also on macOS).
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 
+if [[ ! -s build/extension_api.json || mise.toml -nt build/extension_api.json ]]; then
+    (cd build && mise exec -- godot --headless --dump-extension-api)
+fi
+if [[ ${1:-} == --coverage ]]; then
+    python3 -B src/generate.py --coverage
+    exit 0
+fi
+
 arch=$(uname -m)
 case "$(uname -s)-$arch" in
     Darwin-arm64)
@@ -71,9 +79,6 @@ if [[ ! -e demo/.godot/extension_list.cfg ]]; then
     echo 'res://addons/godot_spinel/spinel.gdextension' >demo/.godot/extension_list.cfg
 fi
 target=demo/addons/godot_spinel/$library
-if [[ ! -s build/extension_api.json || mise.toml -nt build/extension_api.json ]]; then
-    (cd build && mise exec -- godot --headless --dump-extension-api)
-fi
 python3 -B src/generate.py
 if [[ ! -f build/ruby.o || src/ruby.cpp -nt build/ruby.o ||
       build/bindings.inc -nt build/ruby.o || build/scripts.inc -nt build/ruby.o ||

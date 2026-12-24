@@ -1,0 +1,53 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://platform_player.rb" id="1_player"]
+
+[sub_resource type="RectangleShape2D" id="Body"]
+size = Vector2(74, 152)
+
+[node name="Platformer" type="Node2D"]
+
+[node name="Background" type="Polygon2D" parent="."]
+color = Color(0.31, 0.31, 0.32, 1)
+polygon = PackedVector2Array(0, 0, 880, 0, 880, 950, 0, 950)
+
+[node name="Terrain" type="StaticBody2D" parent="."]
+
+[node name="Floor" type="CollisionPolygon2D" parent="Terrain"]
+polygon = PackedVector2Array(0, 590, 156, 590, 170, 580, 258, 580, 272, 590, 554, 590, 568, 580, 654, 580, 668, 590, 880, 590, 880, 950, 860, 950, 860, 888, 264, 888, 264, 950, 0, 950)
+
+[node name="Surface" type="Polygon2D" parent="Terrain/Floor"]
+color = Color(0.09, 0.78, 0.27, 1)
+polygon = PackedVector2Array(0, 590, 156, 590, 170, 580, 258, 580, 272, 590, 554, 590, 568, 580, 654, 580, 668, 590, 880, 590, 880, 950, 860, 950, 860, 888, 264, 888, 264, 950, 0, 950)
+
+[node name="Ceiling" type="CollisionPolygon2D" parent="Terrain"]
+polygon = PackedVector2Array(0, 0, 464, 0, 464, 96, 364, 96, 364, 196, 0, 196)
+
+[node name="Surface" type="Polygon2D" parent="Terrain/Ceiling"]
+color = Color(0.09, 0.78, 0.27, 1)
+polygon = PackedVector2Array(0, 0, 464, 0, 464, 96, 364, 96, 364, 196, 0, 196)
+
+[node name="Ledge" type="CollisionPolygon2D" parent="Terrain"]
+polygon = PackedVector2Array(660, 195, 880, 195, 880, 394, 660, 394)
+
+[node name="Surface" type="Polygon2D" parent="Terrain/Ledge"]
+color = Color(0.09, 0.78, 0.27, 1)
+polygon = PackedVector2Array(660, 195, 880, 195, 880, 394, 660, 394)
+
+[node name="LeftWall" type="CollisionPolygon2D" parent="Terrain"]
+polygon = PackedVector2Array(-40, -40, 0, -40, 0, 600, -40, 600)
+
+[node name="RightWall" type="CollisionPolygon2D" parent="Terrain"]
+polygon = PackedVector2Array(880, -40, 920, -40, 920, 600, 880, 600)
+
+[node name="Player" type="CharacterBody2D" parent="."]
+position = Vector2(426, 504)
+floor_snap_length = 12.0
+floor_constant_speed = true
+script = ExtResource("1_player")
+
+[node name="Collision" type="CollisionShape2D" parent="Player"]
+shape = SubResource("Body")
+
+[node name="Body" type="Polygon2D" parent="Player"]
+polygon = PackedVector2Array(-37, -76, 37, -76, 37, 76, -37, 76)

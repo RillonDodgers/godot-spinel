@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from src import bindings
+from src import api_coverage, bindings
 
 
 def method(name, args=(), result="void", **flags):
@@ -9,13 +9,16 @@ def method(name, args=(), result="void", **flags):
                 return_value=dict(type=result), **flags)
 
 
-def generate(methods, properties):
+def generate(methods, properties, singletons=()):
     fields = [dict(name=f, type="float") for f in ("x", "y")]
     vector = dict(name="Vector2", members=fields, constructors=[dict(arguments=fields)])
     classes = [dict(name="Node"), dict(name="Control", inherits="Node"), dict(name="SceneTree"),
                dict(name="Node2D", inherits="Node", methods=methods, properties=properties)]
     files = {}
-    bindings.generate(dict(classes=classes, builtin_classes=[vector]), files.__setitem__)
+    types = {k: v for k, v in bindings.TYPES.items() if not v.fields or k == "Vector2"}
+    api = dict(classes=classes, builtin_classes=[vector], singletons=singletons)
+    with patch.multiple(bindings, TARGETS=("Node2D",), BASES=("Control",), TYPES=types):
+        bindings.generate(api, files.__setitem__)
     return files["build/bindings.rb"], files["build/bindings.inc"], files["build/bindings-skipped.txt"]
 
 
@@ -52,16 +55,16 @@ class BindingsTest(unittest.TestCase):
 
     def test_skips_and_stable_order(self):
         methods = [method("move", ["float"]), method("unsupported", ["Transform2D"]),
-                   method("answer", result="bool"), method("_hidden"), method("class"),
+                   method("answer", result="Variant"), method("_hidden"), method("class"),
                    method("get_node"), method("valid")]
-        methods[0]["arguments"][0]["default_value"] = "0"
+        methods[0]["arguments"][0]["default_value"] = "INF"
         for flag in ("static", "virtual", "vararg"):
             methods.append(method("skip_" + flag, **{"is_" + flag: True}))
         ruby, cpp, report = generate(methods, [])
         self.assertEqual((ruby, cpp, report), generate(methods[::-1], []))
         self.assertIn("def valid(", ruby)
         self.assertEqual(cpp.count('extern "C"'), 1)
-        for reason in ("default argument", "Transform2D", "unsupported return bool", "non-public",
+        for reason in ("default argument", "Transform2D", "unsupported return Variant", "non-public",
                        "static", "virtual", "vararg", "get_node", "class"):
             self.assertIn(reason, report)
 
@@ -77,3 +80,25 @@ class BindingsTest(unittest.TestCase):
     def test_malformed_schema_fails(self):
         with self.assertRaises(KeyError):
             generate([dict(name="broken", arguments=[{}])], [])
+
+    def test_singleton_defaults_and_conversions(self):
+        query = method("pressed", ["StringName", "bool"], "bool")
+        query["arguments"][1]["default_value"] = "false"
+        ruby, cpp, report = generate([query, method("name_for", ["int"], "String")],
+                                     [], [dict(type="Node2D")])
+        self.assertEqual(report, "")
+        self.assertIn("def self.pressed(arg0, arg1 = false)", ruby)
+        self.assertIn("[:str, :int], :int", ruby)
+        self.assertIn("[:int64], :str", ruby)
+        self.assertIn("Node2D::get_singleton()", cpp)
+        self.assertIn("StringName(String::utf8(arg0))", cpp)
+        self.assertNotIn("ObjectDB", cpp)
+
+    def test_coverage_separates_eligible_and_enabled(self):
+        classes = [dict(name="Node2D", methods=[method("rotate", ["float"])]),
+                   dict(name="Other", methods=[method("run"), method("bad", result="Variant")])]
+        summary, report = api_coverage.coverage(dict(classes=classes))
+        self.assertEqual((summary, report), api_coverage.coverage(dict(classes=classes[::-1])))
+        self.assertRegex(summary, r"methods\s+2\s+3\s+1")
+        self.assertIn("Other.bad (method): unsupported return Variant", report)
+        self.assertIn("- Variant", report)
