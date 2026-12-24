@@ -4,9 +4,11 @@ Open the demo from the repository root with `mise exec -- godot --editor --path 
 
 Open `player.tscn` and press F6 to run the movement demo. A regular Node2D with `player.rb` attached moves the arrow right at 120 pixels per second. Edit `demo/lib/movement.rb` and press F6 again to try another speed.
 
-## First build on Linux x86-64
+## First build on Apple Silicon or Linux x86-64
 
-Requires mise, Git, Python 3, GNU make, gcc/g++, flock, and Spinel 2026.12.22.1 on PATH. This project uses the matching source release in `~/Downloads/spinel-2026.12.22.1`. Set `SPINEL_SRC` to another location if needed. The initial build fetches a pinned official godot-cpp revision and uses mise, uv and SCons to build the required classes. It copies Spinel runtime sources into build/ to compile a position-independent archive.
+Use mise, Python 3, Bash and Spinel 2026.12.22.1 on PATH. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make (`make`). The initial build fetches a pinned godot-cpp revision with authenticated GitHub CLI if installed, or Git otherwise. It uses mise, uv and SCons to build the required classes.
+
+The build copies matching Spinel runtime sources into `build/runtime` and compiles a position-independent archive. It looks in `~/Downloads/spinel-2026.12.22.1` and then `../spinel`. Set `SPINEL_SRC` to override both paths.
 
 ```sh
 ./build.sh
@@ -46,23 +48,25 @@ end
 
 The demo reuses a Vector2 allocated in `initialize` to avoid allocating one every frame. Helpers can define ordinary Ruby classes or modules. Spinel follows literal `require_relative` paths at compile time. Only files declaring a supported Godot subclass enter the attachment registry.
 
-## Run the Ruby tests
+## Run the tests
 
 ```sh
+python3 -B -m unittest discover -s tests
 ./build.sh
+mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
 for fps in 30 120; do
     mise exec -- godot --headless --path demo --script check_motion.rb --fixed-fps "$fps" || exit 1
 done
 ```
 
-Both tests run as Godot::SceneTree scripts and exit with status 1 on failure. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+The generator tests use synthetic API data. The three Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## How it works
 
 - `build.sh` dumps the mise-managed Godot API to `build/extension_api.json` on first build and when mise.toml changes. Delete the JSON to force a refresh. The build uses the pinned godot-cpp revision and the class profile in `src/profile.json`.
-- `src/bindings.py` walks the schema's parent classes, Vector2 members and constructor, method signatures and property accessors. Edit `METHODS` and `PROPERTIES` to select more calls. Unsupported selected signatures fail generation. Outputs are `build/bindings.rb` for Ruby and Spinel FFI and `build/bindings.inc` for typed godot-cpp calls.
-- Node2D supports `translate`, `rotate`, `to_local`, `to_global`, and read/write `position`, `global_position`, `rotation` and `scale` with their getter and setter methods. Use `get_node_2d(path)` for a typed reference. Generated calls resolve a non-owning Godot instance ID and check its type. Vector2 arguments cross as two numbers. Results are copied immediately from a reusable buffer into independent Ruby values. Use `self.position = value` to write a changed vector back.
+- `src/bindings.py` selects binding classes with `TARGETS` independently of attachable script bases. `TYPES` defines conversions for float and Vector2. Public instance methods can also return void. Properties reuse validated getter and setter methods. Generated Ruby and Spinel FFI live in `build/bindings.rb`, typed godot-cpp wrappers in `build/bindings.inc`, and exclusions with reasons in `build/bindings-skipped.txt`.
+- Godot 4.8 exposes 28 compatible Node2D methods including `global_translate`, `apply_scale`, `look_at` and `get_angle_to`. All ten local and global variants of `position`, `rotation`, `rotation_degrees`, `scale` and `skew` are read/write. Default arguments and Node or Transform2D values exclude five methods and two properties. Use `get_node_2d(path)` for a typed reference. Generated calls resolve a non-owning Godot instance ID and check its type. Vector2 arguments cross as two numbers. Results are copied immediately from a reusable buffer into independent Ruby values. Use `self.position = value` to write a changed vector back.
 - `src/generate.py` scans demo Ruby files outside addons and hidden directories. It generates `build/entry.rb` and `build/scripts.inc` for lifecycle dispatch. A content digest tracks scripts and helpers, including renames and deletions. Unchanged generated files keep their timestamps.
 - `src/ruby.cpp` registers the language, creates editor placeholders and dispatches runtime callbacks. Ruby hashes retain one object per attachment until detach or owner destruction. `src/runtime.c` catches Spinel exceptions. The original path-based node lookup, Label and SceneTree helpers remain in `src/game.rb` and `src/ruby.cpp`.
 
