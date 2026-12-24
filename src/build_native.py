@@ -196,14 +196,14 @@ class CompileUnit:
 
 def spinel():
     flags = BUILD / "flags"
-    inputs = ["build/entry.rb", "build/ruby-sources.sha256", "src/game.rb", "build/bindings.rb", *TOOLS]
+    inputs = ["build/entry.rb", "build/ruby-sources.sha256", "src/game.rb", "build/bindings.rb", "build/spinel.rbs", *TOOLS]
     if stale(flags, *inputs) or not all((BUILD / f"game.{suffix}").exists() for suffix in ("h", "c")):
         started = perf_counter()
         # Never reuse partial output after a compiler failure. A stable header
         # keeps the exception shim reusable across gameplay edits.
         stage = BUILD / "spinel"
         stage.mkdir(exist_ok=True)
-        result = subprocess.run(["spinel", "build/entry.rb", "-c", "-o", stage / "game.c",
+        result = subprocess.run(["spinel", "build/entry.rb", "--rbs", "build/spinel.rbs", "-c", "-o", stage / "game.c",
                                  "--ext-init", "game_init", "--ext-entry", "Game.dispatch",
                                  "--print-build"], check=True, stdout=subprocess.PIPE, text=True)
         for name in ("game.c", "game.h"):

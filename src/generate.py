@@ -115,8 +115,9 @@ def update(path, text):
 def binding_metadata():
     # Binding discovery depends on the engine API and generator, not gameplay.
     cache = Path("build/binding-names.json")
-    outputs = [cache, Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
-    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path(__file__),
+    outputs = [cache, Path("build/bindings.rbs"), Path("build/spinel.rbs"),
+               Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
+    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path("src/binding_rbs.py"), Path(__file__),
               Path(".rufo"), Path(".clang-format"), Path("mise.toml")]
     if all(p.exists() for p in outputs) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
         return json.loads(cache.read_text())
@@ -134,7 +135,8 @@ def ruby_files():
 
 # Mirror the demo test exclusions in export_presets.cfg. Do not drop gameplay
 # just because a new script happens to have a similar name.
-DEMO_TESTS = {"check.rb", "check_bindings.rb", "check_exports.rb", "check_motion.rb", "check_stream.rb"}
+DEMO_TESTS = {"check.rb", "check_bindings.rb", "check_exports.rb", "check_motion.rb",
+              "check_stream.rb", "check_mouse.rb", "resource_probe.rb"}
 
 @dataclass
 class Script:
@@ -162,6 +164,7 @@ class Script:
         if bind:
             lines.append("        $node_scripts.delete(Godot.gs_current_id)")
             lines.append(f"      when 5 then {slot}.__emit(token, argument)")
+            lines.append(f"      when 6 then {slot}.__disconnect(token)")
         if start in methods:
             lines.append(f"      when 2 then {slot}.{start}")
         if "_process" in methods:

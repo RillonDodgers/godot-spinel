@@ -9,11 +9,16 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 | Source | Responsibility | Generated files under `build/` |
 | --- | --- | --- |
 | `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt` |
+| `src/binding_rbs.py` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
 | `src/api_coverage.py` | Apply discovery rules across the entire API with `./build.sh --coverage` | `coverage.txt` |
 | `src/generate.py` | Discover scripts and generate lifecycle dispatch | `entry.rb`, `scripts.inc` |
 | `src/exports.py` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
 `TARGETS` selects classes with generated members. `BASES` selects script bases independently. Discovery and emission share the conversions in `TYPES`. Properties reuse validated accessor methods. Generated calls resolve a non-owning instance ID and check its native type. Vector2 arguments cross as two numbers. Ruby copies returned values immediately from a reusable buffer.
+
+Enums and flags retain their declared names through discovery. The native wrappers convert signed 64-bit values to the exact C++ enum or `BitField<T>`. A property declared as int may use a named getter when its setter agrees. Inherited getters must be enabled and visible. Rect2 and Transform2D cross as four and six scalar components respectively. Their Ruby constructors copy each Vector2.
+
+`tests/check_rbs.py` validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
 
 Rufo and clang-format run when the API, generator, formatter pins or style files change. Only changed outputs are rewritten. The script digest includes helpers, renames and deletions outside addons and hidden directories. Plain helpers stay out of the attachment registry.
 
@@ -23,9 +28,11 @@ Spinel 2026.12.22.1 rejects `--incremental` with `--ext-init`. The build caches 
 
 `src/ruby.cpp` registers the language, loads scripts and dispatches callbacks. Editor placeholders read Inspector declarations from source. Keep their declaration pattern and inherited name exclusions in sync with `src/exports.py`. Runtime instances use compiled accessors. Scene files store overrides.
 
-`src/game.rb` and `src/ruby.cpp` provide handwritten Node, Label and SceneTree helpers. Ruby registries retain one script instance per attachment. `Godot.resolve_node_2d` reuses that instance for typed lookups, spawned scenes and signal arguments. Rebinding it would reset its connections. Relative lookups use the receiver’s native ID even when another script makes the call.
+`src/game.rb` and `src/ruby.cpp` provide handwritten Node, Label and SceneTree helpers. Ruby registries retain one script instance per attachment. `Godot.resolve_node_2d` reuses that instance for spawned scenes and signal arguments. Generated lookups on Node and SceneTree call `gs_child_id` with the receiver ID, its relative path, the child path and the expected native class. A zero ID maps to `nil`. Ruby returns a compatible registered instance or binds a fresh wrapper to the ID. Rebinding it would reset its connections. Relative lookups use the receiver’s native ID even when another script makes the call.
 
-Each attached script holds its signal blocks in GC-traced Ruby objects. Godot binds a slot number to a method on the owner. The bridge dispatches event 5 with that slot and an optional Node2D instance ID. Detach disconnects the native callables and removes the script from both registries.
+Each attached script holds its signal blocks in GC-traced Ruby objects. Godot binds a slot number to a method on the owner. The bridge dispatches event 5 with that slot and an optional Node2D instance ID. Each connection records the source ID separately. A child’s `tree_exiting` disconnects its callables and dispatches event 6 to clear the corresponding Ruby slots for reuse. Detach disconnects surviving sources and removes the script from both registries.
+
+Node and Control arguments are resolved through ObjectDB. Ruby checks non-null arguments before passing IDs, and generated C++ casts again before use. Texture2D and KinematicCollision2D returns acquire one native `Ref<RefCounted>` per ID in the active attachment. `release` drops that hold early. Otherwise the attachment destructor releases it, even if the Ruby wrapper was collected earlier. Passing a wrapper to another script does not transfer ownership. The reload test runs a texture weak-reference check and a physics collision before each scene replacement.
 
 ## Reload during Play
 

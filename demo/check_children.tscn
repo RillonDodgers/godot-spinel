@@ -1,0 +1,23 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://signal_probe.rb" id="1_probe"]
+
+[sub_resource type="Gradient" id="Tiles"]
+offsets = PackedFloat32Array(0, 0.5)
+colors = PackedColorArray(0.2, 0.6, 1, 1, 1, 0.4, 0.2, 1)
+interpolation_mode = 1
+
+[sub_resource type="GradientTexture2D" id="Sheet"]
+gradient = SubResource("Tiles")
+width = 64
+height = 32
+
+[node name="Children" type="Node2D"]
+
+[node name="Camera" type="Camera2D" parent="."]
+
+[node name="Sprite" type="Sprite2D" parent="."]
+texture = SubResource("Sheet")
+script = ExtResource("1_probe")
+
+[node name="Score" type="Label" parent="."]

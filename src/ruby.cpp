@@ -11,6 +11,7 @@
 #include <optional>
 #include <regex>
 #include <vector>
+#include <unordered_map>
 #include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -53,11 +54,21 @@ extern "C" GDE_EXPORT uint64_t gs_current_id() {
     ERR_FAIL_NULL_V(current, 0);
     return current->get_instance_id();
 }
-extern "C" GDE_EXPORT uint64_t gs_node2d_id(uint64_t root_id, const char *path) {
-    auto *node = Object::cast_to<Node2D>(lookup(root_id, path));
-    ERR_FAIL_NULL_V(node, 0);
-    return node->get_instance_id();
+extern "C" GDE_EXPORT uint64_t gs_child_id(uint64_t root_id, const char *base, const char *path, const char *type) {
+    Node *parent = lookup(root_id, base);
+    Node *child = parent ? parent->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
+    return child && child->is_class(String::utf8(type)) ? child->get_instance_id() : 0;
 }
+static uint64_t borrow_node(Node *node) {
+    return node ? node->get_instance_id() : 0;
+}
+
+extern "C" GDE_EXPORT int gs_object_valid(uint64_t id, const char *type) {
+    Object *object = ObjectDB::get_instance(id);
+    return object && object->is_class(String::utf8(type));
+}
+
+static uint64_t retain_resource(const Ref<RefCounted> &resource);
 #include "bindings.inc"
 
 extern "C" GDE_EXPORT void gs_queue_free(uint64_t id) {
@@ -153,6 +164,7 @@ struct Export {
 struct CallbackNames {
     StringName process{"_process"}, physics{"_physics_process"};
     StringName ready{"_ready"}, initialize{"_initialize"};
+    StringName exiting{"_spinel_source_exiting"};
     StringName signal{"_spinel_signal"}, notify{"_spinel_notify"};
 };
 static std::optional<CallbackNames> callbacks_by_name;
@@ -162,7 +174,7 @@ int ScriptInfo::arity(const StringName &method) const {
     if (processes && method == names.process) return 1;
     if (physics && method == names.physics) return 1;
     if (method == names.signal) return 2;
-    if (method == names.notify) return 1;
+    if (method == names.notify || method == names.exiting) return 1;
     if (has_start && method == (std::strcmp(start, "_ready") == 0 ? names.ready : names.initialize)) return 0;
     return -1;
 }
@@ -483,9 +495,17 @@ public:
         script.instantiate();
         String klass = name.to_pascal_case();
         if (klass.is_empty()) klass = "Main";
-        String base = ClassDB::is_parent_class(parent, "Area2D") ? "Area2D" :
-                      ClassDB::is_parent_class(parent, "CharacterBody2D") ? "CharacterBody2D" :
-                      ClassDB::is_parent_class(parent, "Node2D") ? "Node2D" : "Control";
+        // Use the nearest generated script base, including non-CanvasItem nodes like Timer.
+        String base;
+        for (StringName type = parent; base.is_empty() && !type.is_empty(); type = ClassDB::get_parent_class(type)) {
+            for (const auto &rule : export_reserved) {
+                if (type == StringName(rule.base)) {
+                    base = rule.base;
+                    break;
+                }
+            }
+        }
+        if (base.is_empty()) base = "Control";
         script->_set_source_code("class " + klass + " < Godot::" + base + "\n  def _ready\n  end\nend\n");
         return script;
     }
@@ -670,8 +690,9 @@ public:
 };
 
 // Numeric events match the dispatch cases generated in generate.py.
-enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS, SIGNAL_EVENT };
+enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS, SIGNAL_EVENT, DISCONNECT };
 struct Connection {
+    uint64_t source;
     StringName name;
     Callable callback;
 };
@@ -681,6 +702,9 @@ struct Instance {
     const ScriptInfo *info;
     int64_t id;
 
+    // The current callback's attachment owns one reference per returned ID.
+    // No Ruby pointer or gameplay-module destructor crosses a reload.
+    std::unordered_map<uint64_t, Ref<RefCounted>> retained;
     std::vector<Connection> connections;
     std::vector<Variant> values;
 
@@ -703,6 +727,17 @@ struct Instance {
         return ok;
     }
 };
+static uint64_t retain_resource(const Ref<RefCounted> &resource) {
+    if (!active_instance || resource.is_null()) return 0;
+    uint64_t id = resource->get_instance_id();
+    active_instance->retained.emplace(id, resource);
+    return id;
+}
+
+extern "C" GDE_EXPORT int gs_release_resource(uint64_t id) {
+    return active_instance && active_instance->retained.erase(id) != 0;
+}
+
 // Resolve the receiving node, including cross-script calls. During initialize
 // Godot has not attached its ScriptInstance yet, so use the active attachment.
 static Variant *export_value(uint64_t id, int script, int slot) {
@@ -745,16 +780,41 @@ extern "C" GDE_EXPORT void gs_set_export_string(uint64_t id, int script, int slo
     if (auto *v = export_value(id, script, slot)) *v = String::utf8(value);
 }
 
-// Godot retains only a callable on the owner and a small slot number.
-// The GC-traced Ruby attachment retains the actual block.
-extern "C" GDE_EXPORT int gs_connect(uint64_t owner, const char *name, int count, int token) {
-    ERR_FAIL_COND_V(!active_instance || current->get_instance_id() != owner, 0);
+// The active script owns the blocks. Sources are borrowed for their time in the tree.
+static void disconnect_source(Instance *instance, uint64_t id, bool notify) {
+    Object *source = ObjectDB::get_instance(id);
+    if (source && source != instance->owner) {
+        Callable cleanup = Callable(instance->owner, callbacks_by_name->exiting).bind(id);
+        if (source->is_connected("tree_exiting", cleanup)) source->disconnect("tree_exiting", cleanup);
+    }
+    for (size_t i = 0; i < instance->connections.size(); ++i) {
+        auto &connection = instance->connections[i];
+        if (connection.source != id) continue;
+        if (source && source->is_connected(connection.name, connection.callback))
+            source->disconnect(connection.name, connection.callback);
+        connection = {};
+        if (notify) instance->send(DISCONNECT, 0, int(i));
+    }
+}
+
+extern "C" GDE_EXPORT int gs_connect(uint64_t id, const char *name, int count, int token) {
+    auto *source = Object::cast_to<Node>(ObjectDB::get_instance(id));
+    ERR_FAIL_COND_V(!active_instance || !source, 0);
     auto &connections = active_instance->connections;
-    ERR_FAIL_COND_V(token != int(connections.size()), 0);
+    ERR_FAIL_COND_V(token < 0 || token > int(connections.size()), 0);
+    ERR_FAIL_COND_V(token < int(connections.size()) && connections[token].source, 0);
     StringName signal(String::utf8(name));
     Callable callback = Callable(current, count ? callbacks_by_name->signal : callbacks_by_name->notify).bind(token);
-    ERR_FAIL_COND_V(current->connect(signal, callback) != OK, 0);
-    connections.push_back({signal, callback});
+    ERR_FAIL_COND_V(source->connect(signal, callback) != OK, 0);
+    if (source != current) {
+        Callable cleanup = Callable(current, callbacks_by_name->exiting).bind(id);
+        if (!source->is_connected("tree_exiting", cleanup) && source->connect("tree_exiting", cleanup) != OK) {
+            source->disconnect(signal, callback);
+            return 0;
+        }
+    }
+    if (token == int(connections.size())) connections.emplace_back();
+    connections[token] = {id, signal, callback};
     return 1;
 }
 
@@ -778,6 +838,11 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
     error->error = GDEXTENSION_CALL_OK;
     auto *instance = static_cast<Instance *>(data);
     const auto &method = *static_cast<const StringName *>(name);
+    if (method == callbacks_by_name->exiting) {
+        uint64_t id = *static_cast<const Variant *>(args[0]);
+        if (id && id != instance->owner->get_instance_id()) disconnect_source(instance, id, true);
+        return;
+    }
     if (method == callbacks_by_name->signal || method == callbacks_by_name->notify) {
         const Variant &slot = *static_cast<const Variant *>(args[count - 1]);
         int token = int(slot);
@@ -787,6 +852,7 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
             error->expected = GDEXTENSION_VARIANT_TYPE_INT;
             return;
         }
+        if (!instance->connections[token].source) return;
         int64_t argument = 0;
         if (count == 2) {
             const Variant &value = *static_cast<const Variant *>(args[0]);
@@ -875,8 +941,7 @@ static GDExtensionScriptInstanceInfo3 callbacks() {
     info.free_func = [](void *data) {
         auto *instance = static_cast<Instance *>(data);
         for (const auto &connection : instance->connections) {
-            if (instance->owner->is_connected(connection.name, connection.callback))
-                instance->owner->disconnect(connection.name, connection.callback);
+            if (connection.source) disconnect_source(instance, connection.source, false);
         }
         instance->send(DETACH);
         --live_instances;

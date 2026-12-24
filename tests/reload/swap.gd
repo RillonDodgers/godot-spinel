@@ -19,6 +19,7 @@ func publish(version: String) -> bool:
     return DirAccess.copy_absolute(ADDON + version, stage) == OK and DirAccess.rename_absolute(stage, target) == OK
 
 func play(changed: bool) -> bool:
+    if not await load("res://check_resources.gd").verify(self): return false
     var world := packed.instantiate()
     root.add_child(world)
     var player = world.get_node("Player")

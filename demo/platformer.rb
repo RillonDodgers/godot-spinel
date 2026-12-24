@@ -22,7 +22,7 @@ class Platformer < Godot::Node2D
 	stream(center) if center != @center
 	if @displayed != @score
 	  @displayed = @score
-	  get_node("HUD/Score").text = score_prefix + @score.to_s
+	  get_label("HUD/Score").set_text(score_prefix + @score.to_s)
 	end
   end
 

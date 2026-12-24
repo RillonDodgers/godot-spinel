@@ -2,9 +2,9 @@
 from collections import Counter
 
 if __package__:
-    from .bindings import TARGETS, TYPES, discover, discover_signals
+    from .bindings import TARGETS, TYPES, discover, discover_signals, named_types
 else:
-    from bindings import TARGETS, TYPES, discover, discover_signals
+    from bindings import TARGETS, TYPES, discover, discover_signals, named_types
 
 
 def exclusion_group(reason):
@@ -20,7 +20,8 @@ def ranked(counts):
 
 class ApiCoverage:
     def __init__(self, api):
-        self.classes = api["classes"]
+        self.enums = named_types(api)
+        self.classes = {cls["name"]: cls for cls in api["classes"]}
         self.singletons = {entry["type"] for entry in api.get("singletons", [])}
         self.totals = Counter()
         self.reasons = Counter()
@@ -29,7 +30,7 @@ class ApiCoverage:
         self.exclusions = []
 
     def main(self):
-        for cls in sorted(self.classes, key=lambda item: item["name"]):
+        for cls in sorted(self.classes.values(), key=lambda item: item["name"]):
             self.measure_class(cls)
         summary = self.summary()
         report = self.report(summary)
@@ -37,7 +38,7 @@ class ApiCoverage:
 
     def measure_class(self, cls):
         name = cls["name"]
-        methods, properties, skipped = discover(cls)
+        methods, properties, skipped = discover(cls, self.enums, self.classes, TARGETS if name in TARGETS else None)
         signals, excluded_signals = discover_signals(cls, methods, properties)
         skipped.extend(excluded_signals)
         selected = name in TARGETS
@@ -72,19 +73,19 @@ class ApiCoverage:
         for key in ("classes", "methods", "properties", "signals"):
             suffix = "" if key == "classes" else "_" + key
             summary.append(f"{key:19} {totals['compatible'+suffix]:9} {totals[key]:10} {totals['selected'+suffix]:9}")
-        summary.append("Supported types: " + ", ".join(sorted(TYPES)) + " (plus void returns)")
+        summary.append("Supported types: " + ", ".join(sorted(TYPES)) + " (plus named enums, flags and void returns)")
         return summary
 
     def report(self, summary):
         return summary + [
             "", "Eligible means signature-compatible, before native compilation. Classes need at least one eligible member.",
             "Enabled counts the current generator targets. Inherited members are counted only on their declaring class.",
-            "Signal signatures allow no arguments or one Node2D/Area2D. Runtime connections require an attached CanvasItem script.",
+            "Signal signatures allow no arguments or one Node2D/Area2D. Runtime connections require an attached Node script.",
             "Property accessors also count as methods. Each exclusion records the first failing rule.",
             "", "Exclusions by reason", *ranked(self.reasons),
             "", "Eligible/declared by class (* enabled)", "     Methods   Properties   Signals  Class", *self.rows,
             "", "Type occurrences in method and signal arguments, explicit results and properties (+ method/property conversion)",
-            *ranked({('+' if name in TYPES else '-') + ' ' + name: n for name, n in self.types.items()}),
+            *ranked({('+' if name in TYPES or name in self.enums else '-') + ' ' + name: n for name, n in self.types.items()}),
             "", "Excluded members", *self.exclusions,
         ]
 

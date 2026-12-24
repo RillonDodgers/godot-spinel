@@ -143,11 +143,45 @@ end
 
 Signal arguments, `get_node_2d(path)` and `spawn_scene(...)` return the existing Ruby script instance when one is attached. For example, `get_node_2d("Player").speed = 180.0` changes the live player's exported property. Nodes without a Ruby attachment get a native `Godot::Node2D` wrapper. Fresh lookups reflect script changes. The generic `get_node(path)` helper still returns a path-based Node reference.
 
+Use `get_control`, `get_label`, `get_camera_2d`, `get_sprite_2d`, `get_animated_sprite_2d`, `get_base_button`, `get_button` and `get_timer` for more specific bindings. Like `get_node_2d`, these resolve relative to the receiver and return `nil` for a missing, freed or wrong-type node. A compatible Ruby attachment is reused. If the script declares a broader base, the lookup returns a typed wrapper for the same native ID and leaves the script connected.
+
+```ruby
+get_label("HUD/Score").set_text(score.to_s)
+get_camera_2d("Player/Camera").zoom = Godot::Vector2.new(2.0, 2.0)
+get_sprite_2d("Player/Sprite").flip_h = true
+```
+
+Open `animation.tscn` and press F6 to try a child button, AnimatedSprite2D and one-shot timer. The attached Ruby script owns the blocks. A child leaving the tree disconnects its subscriptions. Connect again if you add it back.
+
+```ruby
+def _ready
+  sprite = get_animated_sprite_2d("Sprite")
+  timer = get_timer("Timer")
+  get_base_button("Play").pressed.connect do
+    sprite.play
+    timer.start
+  end
+  timer.timeout.connect { sprite.stop }
+end
+```
+
 The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
 
 ## Binding coverage
 
-Generated bindings cover CanvasItem, Node2D, CollisionObject2D, PhysicsBody2D, CharacterBody2D, Area2D and the Input and Engine singletons. They support bool, int, float, String, StringName, Vector2, Vector2i, Vector3 and Color, plus void returns and numeric or boolean literal defaults. See the [coverage baseline and expansion plan](docs/roadmap.md).
+The [coverage report](docs/roadmap.md) tracks 18 classes, including Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
+
+Enums and flags have scoped integer constants. Combine flags with `|`.
+
+```ruby
+player.motion_mode = Godot::CharacterBody2D::MotionMode::MOTION_MODE_FLOATING
+jumping = Godot::Input.is_key_pressed(Godot::Key::KEY_SPACE)
+button.button_mask = Godot::MouseButtonMask::MOUSE_BUTTON_MASK_LEFT | Godot::MouseButtonMask::MOUSE_BUTTON_MASK_RIGHT
+```
+
+Node and Control references borrow native IDs. Texture2D and KinematicCollision2D results are retained by the script whose callback obtained them. Null results become `nil`. A freed or wrong-type argument raises `TypeError`. Each attachment holds one reference per distinct resource until detach. For frequent collision queries, call `hit.release` after reading the result to avoid accumulating resources. This drops the attachment's shared hold on that ID, including for other wrappers. Godot may still own the resource, for example through `sprite.texture`.
+
+The build writes the full generated declarations to `build/bindings.rbs`. Spinel imports the tested integer getter subset from `build/spinel.rbs`. See [signature validation](docs/architecture.md#generation-and-build).
 
 Run `./build.sh --coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
 
@@ -162,6 +196,7 @@ After the first build and macOS template setup, run `python3 -B benchmarks/run.p
 ```sh
 python3 -B -m unittest discover -s tests
 ./build.sh
+python3 -B tests/check_rbs.py  # requires the Ruby rbs gem and CLI
 python3 -B tests/check_exports.py
 python3 -B tests/check_iteration.py
 python3 -B tests/check_reload.py
@@ -170,6 +205,10 @@ python3 -B tests/check_auto_reload.py
 python3 -B tests/check_macos_export.py
 mise exec -- godot --headless --path demo --script check_exports.rb
 mise exec -- godot --headless --path demo --script check_bindings.rb
+mise exec -- godot --headless --path demo --script check_animation.gd --fixed-fps 60
+mise exec -- godot --headless --path demo --script check_resources.gd --fixed-fps 60
+# Native display required to change and restore mouse mode
+mise exec -- godot --path demo --resolution 160x100 --script check_mouse.rb
 mise exec -- godot --headless --path demo --script check.rb
 mise exec -- godot --headless --path demo --script check_stream.rb --fixed-fps 60
 for fps in 30 60 120; do
@@ -178,11 +217,11 @@ for fps in 30 60 120; do
 done
 ```
 
-Run the tests with the demo scenes at their checked-in defaults. The automatic reload test starts a headless editor and uses Play in a disposable project. It checks both save paths, movement, jumping, defaults, helper edits, failure recovery, overlapping saves, process identity, physics progress, signals and forced GC. It reports save-to-first-physics-tick latency and resident memory. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+Run the tests with the demo scenes at their checked-in defaults. The automatic reload test starts a headless editor and uses Play in a disposable project. It checks both save paths, movement, jumping, defaults, helper edits, failure recovery, overlapping saves, process identity, physics progress, signals and forced GC. It reports save-to-first-physics-tick latency and resident memory. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks transforms, typed children, signal preservation and freed IDs. The counter test checks Control sizing, independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## Prototype limits
 
-Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, other export targets and debugging remain open.
+Control, Label, Camera2D, Sprite2D, AnimatedSprite2D, BaseButton, Button, Timer, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Additional object types, containers, Variant, arbitrary signal signatures, other export targets and debugging remain open.
 
 ## Contributing
 

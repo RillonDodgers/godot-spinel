@@ -58,10 +58,89 @@ class CheckBindings < Godot::SceneTree
        (tip.x - 13.0).abs < 0.001 && (tip.y - 17.0).abs < 0.001 &&
        (player.rotation_degrees - 90.0).abs < 0.001
       puts "PASS: global translation and 90 degree rotation"
-      quit(0)
+      @frames = 0
     else
       puts "FAIL: position (#{point.x}, #{point.y}), tip (#{tip.x}, #{tip.y}), degrees #{player.rotation_degrees}"
       quit(1)
+    end
+  end
+
+  def check_children
+    unless add_scene("res://check_children.tscn", "Children")
+      quit(1)
+      return
+    end
+    root = get_node("Children")
+    camera = root.get_camera_2d("Camera")
+    @sprite = camera && camera.get_sprite_2d("../Sprite")
+    label = get_label("Children/Score")
+    unless camera && @sprite && label && !root.get_label("Missing") &&
+           !root.get_label("Sprite") && !root.get_node_2d("Score")
+      puts "FAIL: typed child lookup"
+      quit(1)
+      return
+    end
+    @sprite.region_enabled = true
+    @sprite.region_rect = Godot::Rect2.new(Godot::Vector2.new(32, 0), Godot::Vector2.new(32, 32))
+    rect = @sprite.region_rect
+    rect.position.x = 0
+    player = get_node_2d("Player")
+    bounds = player.get_viewport_rect
+    corner = bounds.position.x + bounds.size.x
+    player.position = Godot::Vector2.new((corner + 10).clamp(bounds.position.x, corner), 20)
+    if corner <= 0 || player.position.x != corner || @sprite.region_rect.position.x != 32
+      puts "FAIL: viewport clamp or sprite region"
+      quit(1)
+      return
+    end
+    player.transform = Godot::Transform2D.new(Godot::Vector2.new(0, 2), Godot::Vector2.new(-3, 0),
+                                             Godot::Vector2.new(10, 20))
+    snapshot = player.global_transform
+    snapshot.origin.x = 99
+    snapshot.x.y = 4
+    GC.start
+    value = player.transform
+    if value.x.y != 2 || value.y.x != -3 || value.origin.x != 10 || (player.rotation_degrees - 90).abs > 0.001
+      puts "FAIL: transform basis, origin or copy"
+      quit(1)
+      return
+    end
+    camera.zoom = Godot::Vector2.new(2.0, 3.0)
+    @sprite.flip_h = true
+    label.set_text("Score 42")
+    GC.start
+    unless get_camera_2d("Children/Camera").zoom.y == 3.0 &&
+           get_sprite_2d("Children/Sprite").flip_h && root.get_label("Score").text == "Score 42"
+      puts "FAIL: native child state"
+      quit(1)
+      return
+    end
+    @probe = root.get_node_2d("Sprite")
+  end
+
+  def _process(delta)
+    @frames += 1
+    if @frames == 1
+      check_children
+      return
+    end
+    if @frames == 2
+      probe = get_node_2d("Children/Sprite")
+      @sprite.visible = false
+      unless probe.is_a?(SignalProbe) && probe.equal?(@probe) && probe.position.x == 3.0 && probe.position.y == 7.0
+        puts "FAIL: child lookup lost the attached script or its signal connections"
+        quit(1)
+        return
+      end
+      @sprite.queue_free
+      return
+    end
+    if get_sprite_2d("Children/Sprite") || @sprite.get_camera_2d("../Camera") || @sprite.class_name != ""
+      puts "FAIL: freed child resolved"
+      quit(1)
+    else
+      puts "PASS: typed children, zoom, flip, text and freed IDs"
+      quit(0)
     end
   end
 end

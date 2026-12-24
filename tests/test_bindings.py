@@ -48,6 +48,92 @@ class BindingsTest(unittest.TestCase):
         self.assertIn("class Node2D < Node", ruby)
         self.assertIn("duplicate method", report)
 
+    def test_typed_child_lookups(self):
+        classes = [dict(name="SceneTree"), dict(name="Node"), dict(name="CanvasItem", inherits="Node"),
+                   dict(name="Control", inherits="CanvasItem"), dict(name="Label", inherits="Control"),
+                   dict(name="Node2D", inherits="CanvasItem"), dict(name="Camera2D", inherits="Node2D"),
+                   dict(name="Sprite2D", inherits="Node2D"), dict(name="AnimatedSprite2D", inherits="Node2D"),
+                   dict(name="BaseButton", inherits="Control"), dict(name="Button", inherits="BaseButton"),
+                   dict(name="Timer", inherits="Node")]
+        generator = bindings.BindingGenerator(dict(classes=classes, builtin_classes=[]))
+        with patch.multiple(bindings, BASES=("SceneTree",), TARGETS=tuple(bindings.CHILD_LOOKUPS), TYPES={}):
+            generator.load_api()
+            generator.discover_bindings()
+            generator.generate_ruby()
+        ruby = "\n".join(generator.ruby)
+        for target, name in bindings.CHILD_LOOKUPS.items():
+            self.assertEqual(ruby.count(f"def {name}(path)"), 2)
+            self.assertIn(f'Godot.gs_child_id(Godot.gs_current_id, ".", path, "{target}")', ruby)
+            self.assertIn(f'@path || ".", path, "{target}")', ruby)
+            self.assertIn(f"Godot::{target}.new.__bind(id)", ruby)
+            self.assertIsNotNone(bindings.name_error(name))
+        self.assertIn("return nil if id == 0", ruby)
+        self.assertNotIn("script.__bind", ruby)
+
+    def test_named_types_preserve_identity_and_width(self):
+        mode = "enum::Body.Mode"
+        flags = "bitfield::Mask"
+        enums = bindings.named_types(dict(
+            classes=[dict(name="Body", enums=[dict(name="Mode", values=[])])],
+            global_enums=[dict(name="Mask", is_bitfield=True, values=[dict(name="HIGH", value=1 << 42)])]))
+        methods = [method("get_mode", result=mode), method("set_mode", [mode]),
+                   method("other", [flags]), method("bad", ["enum::Absent"])]
+        props = [dict(name="mode", type="int", getter="get_mode", setter="set_mode"),
+                 dict(name="mismatch", type="int", getter="get_mode", setter="other")]
+        found, properties, skipped = bindings.discover(dict(name="Body", methods=methods, properties=props), enums)
+        self.assertEqual(properties, {"mode": ("get_mode", "set_mode")})
+        self.assertEqual(len(skipped), 2)
+        self.assertEqual(found["set_mode"].arguments, (mode,))
+        for name, native in (("set_mode", "Body::Mode"), ("other", "BitField<Mask>")):
+            lines = []
+            bindings.MethodBinding("Body", name, found[name], False).emit_cpp(lines)
+            self.assertIn(f"static_cast<{native}>(arg0)", "\n".join(lines))
+        self.assertTrue(bindings.literal_default(mode, "-1"))
+        self.assertTrue(bindings.literal_default(flags, str(1 << 42)))
+        self.assertFalse(bindings.literal_default(flags, str(1 << 63)))
+        with self.assertRaises(ValueError):
+            bindings.named_types(dict(classes=[], global_enums=[
+                dict(name="Mask", is_bitfield=True, values=[dict(value=1 << 63)])]))
+
+    def test_empty_string_name_and_signals(self):
+        play = method("play", ["StringName"])
+        play["arguments"][0]["default_value"] = '&""'
+        ruby, _, skipped = generate([play], [])
+        self.assertIn('def play(arg0 = "")', ruby)
+        self.assertFalse(skipped)
+        play["arguments"][0]["default_value"] = '&"idle"'
+        self.assertIn("default argument", generate([play], [])[2])
+        generator = bindings.BindingGenerator({})
+        generator.ruby = []
+        generator.emit_class("Timer", bindings.ClassBinding("Node", False, [], {}, {"timeout": 0}))
+        self.assertIn('$node_scripts[Godot.gs_current_id].__signal(@native_id, "timeout", 0)', generator.ruby)
+
+    def test_inherited_transform_requires_compatible_visible_getter(self):
+        parent = dict(name="CanvasItem", methods=[method("get_transform", result="Transform2D")])
+        child = dict(name="Node2D", inherits="CanvasItem", methods=[method("set_transform", ["Transform2D"])],
+                     properties=[dict(name="transform", type="Transform2D", getter="get_transform",
+                                      setter="set_transform")])
+        classes = {"CanvasItem": parent}
+        self.assertIn("transform", bindings.discover(child, classes=classes)[1])
+        self.assertFalse(bindings.discover(child, classes=classes, enabled=())[1])
+        child["methods"].append(method("get_transform", result="Variant"))
+        self.assertFalse(bindings.discover(child, classes=classes)[1])
+        with self.assertRaises(ValueError):
+            bindings.emit_value_type(bindings.TYPES["Rect2"], dict(members=[], constructors=[]), [], [])
+
+    def test_object_results_and_null_defaults(self):
+        assign = method("assign", ["Texture2D"])
+        assign["arguments"][0]["default_value"] = "null"
+        ruby, cpp, skipped = generate([assign, method("hit", result="KinematicCollision2D"),
+                                      method("child", result="Control"), method("unknown", result="Resource")], [])
+        self.assertIn("def assign(arg0 = nil)", ruby)
+        self.assertIn('Godot.object_id_for(arg0, "Texture2D")', ruby)
+        self.assertIn("Ref<Texture2D>(arg0_ptr)", cpp)
+        self.assertIn("retain_resource(self->hit())", cpp)
+        self.assertIn("borrow_node(self->child())", cpp)
+        self.assertIn("unsupported return Resource", skipped)
+        self.assertFalse(bindings.literal_default("Texture2D", "0"))
+
     def test_invalid_properties(self):
         methods = [method("read_value", result="float"), method("wrong", ["float"], "float"),
                    method("other", ["Vector2"]), method("occupied")]
@@ -99,6 +185,7 @@ class BindingsTest(unittest.TestCase):
         self.assertIn("def self.pressed(arg0, arg1 = false)", ruby)
         self.assertIn("[:str, :int], :int", ruby)
         self.assertIn("[:int64], :str", ruby)
+        self.assertNotIn("def get_node_2d", ruby)
         self.assertIn("Node2D::get_singleton()", cpp)
         self.assertIn("StringName(String::utf8(arg0))", cpp)
         self.assertNotIn("ObjectDB", cpp)
