@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import subprocess
 
 BASES = ("Control", "Node2D", "CharacterBody2D", "Area2D", "SceneTree")
 TARGETS = ("CanvasItem", "Node2D", "CollisionObject2D", "PhysicsBody2D",
@@ -58,55 +59,113 @@ class Signature:
     result: str
     defaults: tuple = ()
 
+
+@dataclass
+class ClassBinding:
+    parent: str
+    singleton: bool
+    methods: list
+    properties: dict
+    signals: dict
+
+
+def format_source(lines, *command):
+    return subprocess.run(
+        ["mise", "exec", "--", *command],
+        input="\n".join(lines), text=True, stdout=subprocess.PIPE, check=True,
+    ).stdout
+
+
 class BindingGenerator:
     def __init__(self, api):
-        self.classes = index(api["classes"])
-        self.builtins = index(api["builtin_classes"])
-        self.singletons = {entry["type"] for entry in api.get("singletons", [])}
-        self.ffi = ["module Godot", "  ffi_func :gs_current_id, [], :uint64"]
-        self.ruby = []
-        self.cpp = []
-        self.emitted = set()
+        self.api = api
+        self.bindings = {}
         self.report = []
 
     def main(self, update):
-        self.emit_value_types()
-        for base in BASES + TARGETS:
-            self.emit_class(base)
+        self.load_api()
+        self.discover_bindings()
+        self.generate_ruby()
+        self.generate_cpp()
+        self.format_sources()
         self.write_files(update)
 
-    def emit_value_types(self):
-        for name, conversion in TYPES.items():
-            if conversion.fields:
-                emit_value_type(conversion, self.builtins[name], self.ffi, self.ruby)
+    def load_api(self):
+        self.classes = index(self.api["classes"])
+        self.builtins = index(self.api["builtin_classes"])
+        self.singletons = {entry["type"] for entry in self.api.get("singletons", [])}
 
-    def emit_class(self, owner):
-        if owner in self.emitted:
+    def discover_bindings(self):
+        for owner in BASES + TARGETS:
+            self.discover_class(owner)
+
+    def discover_class(self, owner):
+        if owner in self.bindings:
             return
         cls = self.classes[owner]
         parent = cls.get("inherits")
         if parent:
-            self.emit_class(parent)
-        self.emitted.add(owner)
-        self.ruby.append(f"  class {owner}" + (f" < {parent}" if parent else ""))
-        if owner == "CanvasItem":
-            self.ruby.extend(["    def __bind(id)", "      @native_id = id", '      @path = "."',
-                         "      @connections = []", "      self", "    end"])
-        if owner in TARGETS:
-            self.emit_members(owner, cls)
-        self.ruby.append("  end")
-
-    def emit_members(self, owner, cls):
-        self.include_header(owner)
+            self.discover_class(parent)
         singleton = owner in self.singletons
-        methods, properties, skipped = discover(cls)
-        self.report.extend(skipped)
-        if not singleton:
-            self.emit_signals(cls, methods, properties)
-        for name, signature in methods.items():
-            binding = MethodBinding(owner, name, signature, singleton)
-            self.ruby.extend(binding.emit(self.ffi, self.cpp))
-        self.emit_properties(properties, singleton)
+        methods, properties, signals = {}, {}, {}
+        if owner in TARGETS:
+            methods, properties, skipped = discover(cls)
+            self.report.extend(skipped)
+            if not singleton:
+                signals, skipped = discover_signals(cls, methods, properties)
+                self.report.extend(skipped)
+        wrappers = [MethodBinding(owner, name, sig, singleton) for name, sig in methods.items()]
+        self.bindings[owner] = ClassBinding(parent, singleton, wrappers, properties, signals)
+
+    def generate_ruby(self):
+        self.ffi = ["module Godot", "ffi_func :gs_current_id, [], :uint64"]
+        self.ruby = []
+        for name, conversion in TYPES.items():
+            if conversion.fields:
+                emit_value_type(conversion, self.builtins[name], self.ffi, self.ruby)
+        for owner, binding in self.bindings.items():
+            self.emit_class(owner, binding)
+        self.ruby.append("end")
+
+    def emit_class(self, owner, binding):
+        parent = binding.parent
+        self.ruby.append(f"class {owner}" + (f" < {parent}" if parent else ""))
+        if owner == "CanvasItem":
+            self.ruby.extend([
+                "def __bind(id)",
+                "@native_id = id",
+                '@path = "."',
+                "@connections = []",
+                "self",
+                "end",
+            ])
+        for name, arity in binding.signals.items():
+            self.ruby.extend([
+                f"def {name}",
+                f'@__signal_{name} ||= Godot::BlockSignal.new(@native_id, "{name}", {arity}, @connections)',
+                "end",
+            ])
+        for method in binding.methods:
+            method.emit_ffi(self.ffi)
+            self.ruby.extend(method.ruby_method())
+        self.emit_properties(binding.properties, binding.singleton)
+        self.ruby.append("end")
+
+    def emit_properties(self, properties, singleton):
+        prefix = "self." if singleton else ""
+        for key, (getter, setter) in properties.items():
+            if key != getter:
+                self.ruby.extend([f"def {prefix}{key}", f"{getter}()", "end"])
+            if setter:
+                self.ruby.extend([f"def {prefix}{key}=(value)", f"{setter}(value)", "end"])
+
+    def generate_cpp(self):
+        self.cpp = []
+        for owner, binding in self.bindings.items():
+            if owner in TARGETS:
+                self.include_header(owner)
+                for method in binding.methods:
+                    method.emit_cpp(self.cpp)
 
     def include_header(self, owner):
         header = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", owner)
@@ -114,26 +173,15 @@ class BindingGenerator:
         header = header.replace("2_D", "2D").replace("3_D", "3D").lower()
         self.cpp.append(f"#include <godot_cpp/classes/{header}.hpp>")
 
-    def emit_signals(self, cls, methods, properties):
-        signals, skipped = discover_signals(cls, methods, properties)
-        self.report.extend(skipped)
-        for name, arity in signals.items():
-            self.ruby.extend([f"    def {name}",
-                         f'      @__signal_{name} ||= Godot::BlockSignal.new(@native_id, "{name}", {arity}, @connections)',
-                         "    end"])
-
-    def emit_properties(self, properties, singleton):
-        prefix = "self." if singleton else ""
-        for key, (getter, setter) in properties.items():
-            if key != getter:
-                self.ruby.extend([f"    def {prefix}{key}", f"      {getter}()", "    end"])
-            if setter:
-                self.ruby.extend([f"    def {prefix}{key}=(value)", f"      {setter}(value)", "    end"])
+    def format_sources(self):
+        self.ruby_source = format_source(self.ffi + self.ruby, "rufo", "--simple-exit")
+        self.cpp_source = format_source(self.cpp, "clang-format", "--style=file:.clang-format",
+                                        "--assume-filename=bindings.cpp", "--fail-on-incomplete-format")
 
     def write_files(self, update):
         update("build/bindings-skipped.txt", "".join(line + "\n" for line in self.report))
-        update("build/bindings.rb", "\n".join(self.ffi + self.ruby + ["end", ""]))
-        update("build/bindings.inc", "\n".join(self.cpp) + "\n")
+        update("build/bindings.rb", self.ruby_source)
+        update("build/bindings.inc", self.cpp_source)
 
     def reserved_names(self):
         reserved = {}
@@ -259,14 +307,9 @@ class MethodBinding:
         self.native = []
         # Positional names avoid shadowing ABI parameters or keywords.
         self.args = [f"arg{i}" for i in range(len(signature.arguments))]
-
-    def emit(self, ffi, cpp):
         self.prepare_receiver()
         self.prepare_arguments()
         self.prepare_result()
-        self.emit_ffi(ffi)
-        self.emit_cpp(cpp)
-        return self.ruby_method()
 
     def prepare_receiver(self):
         if self.singleton:
@@ -303,38 +346,38 @@ class MethodBinding:
 
     def emit_ffi(self, ffi):
         result = self.result.ffi if self.result and self.result.ffi else self.return_type
-        ffi.append(f'  ffi_func :{self.symbol}, [{", ".join(self.types)}], :{result}')
+        ffi.append(f'ffi_func :{self.symbol}, [{", ".join(self.types)}], :{result}')
 
     def ruby_method(self):
         prefix = "self." if self.singleton else ""
         comparison = " != 0" if self.signature.result == "bool" else ""
         ruby = [
-            f'    def {prefix}{self.name}({", ".join(self.args)})',
-            f'      Godot.{self.symbol}({", ".join(self.values)}){comparison}',
+            f'def {prefix}{self.name}({", ".join(self.args)})',
+            f'Godot.{self.symbol}({", ".join(self.values)}){comparison}',
         ]
         result = self.result
         if result and result.fields:
             parts = ", ".join(f"Godot.read_{result.buffer}_{f}(Godot.{result.buffer})" for f in result.fields)
-            ruby.append(f"      Godot::{result.native}.new({parts})")
-        return ruby + ["    end"]
+            ruby.append(f"Godot::{result.native}.new({parts})")
+        return ruby + ["end"]
 
     def emit_cpp(self, cpp):
         result = self.result
         cpp.extend([f'extern "C" GDE_EXPORT {self.return_type} {self.symbol}({", ".join(self.params)}) {{',
-                    f'    auto *self = {self.receiver};'])
+                    f'auto *self = {self.receiver};'])
         call = f'self->{self.name}({", ".join(self.native)})'
         if result and result.ffi == "str":
             call = f"as_utf8(String({call}))"
         if result and result.fields:
             fields = ", ".join(f"double(value.{f})" for f in result.fields)
-            cpp.extend([f"    {result.native} value = self ? {call} : {result.fallback};",
-                        f"    {result.abi} parts[] = {{{fields}}};",
-                        "    std::memcpy(out, parts, sizeof(parts));",
-                        "    ERR_FAIL_NULL(self);"])
+            cpp.extend([f"{result.native} value = self ? {call} : {result.fallback};",
+                        f"{result.abi} parts[] = {{{fields}}};",
+                        "std::memcpy(out, parts, sizeof(parts));",
+                        "ERR_FAIL_NULL(self);"])
         elif result:
-            cpp.extend([f"    ERR_FAIL_NULL_V(self, {result.fallback});", f"    return {call};"])
+            cpp.extend([f"ERR_FAIL_NULL_V(self, {result.fallback});", f"return {call};"])
         else:
-            cpp.extend(["    ERR_FAIL_NULL(self);", f"    {call};"])
+            cpp.extend(["ERR_FAIL_NULL(self);", f"{call};"])
         cpp.append("}")
 
 def emit_value_type(conv, builtin, ffi, ruby):
@@ -344,15 +387,15 @@ def emit_value_type(conv, builtin, ffi, ruby):
     if (tuple(m["name"] for m in members) != fields or any(m["type"] != conv.component for m in members)
             or not any(c.get("arguments") == members for c in builtin["constructors"])):
         raise ValueError(f"Unsupported {conv.native} layout or constructor")
-    ffi.append(f"  ffi_buffer :{conv.buffer}, {8 * len(fields)}")
-    ffi.extend(f"  ffi_read_f64 :read_{conv.buffer}_{f}, {8*i}" for i, f in enumerate(fields))
-    ruby.extend([f"  class {conv.native}", f'    def initialize({", ".join(fields)})'])
-    ruby.extend(f"      @{f} = {f}.{cast}" for f in fields)
-    ruby.append("    end")
+    ffi.append(f"ffi_buffer :{conv.buffer}, {8 * len(fields)}")
+    ffi.extend(f"ffi_read_f64 :read_{conv.buffer}_{f}, {8*i}" for i, f in enumerate(fields))
+    ruby.extend([f"class {conv.native}", f'def initialize({", ".join(fields)})'])
+    ruby.extend(f"@{f} = {f}.{cast}" for f in fields)
+    ruby.append("end")
     for f in fields:
-        ruby.extend([f"    def {f}", f"      @{f}", "    end",
-                     f"    def {f}=(value)", f"      @{f} = value.{cast}", "    end"])
-    ruby.append("  end")
+        ruby.extend([f"def {f}", f"@{f}", "end",
+                     f"def {f}=(value)", f"@{f} = value.{cast}", "end"])
+    ruby.append("end")
 
 def generate_bindings(update):
     api = json.loads(Path("build/extension_api.json").read_text())

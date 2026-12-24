@@ -23,6 +23,15 @@ def generate(methods, properties, singletons=()):
 
 
 class BindingsTest(unittest.TestCase):
+    def test_formatting_keeps_spinel_annotation_on_method(self):
+        generator = bindings.BindingGenerator({})
+        generator.ffi = ["module Godot"]
+        generator.ruby = ["#: (Integer) -> Integer", "def self.identity(id)", "id", "end", "end"]
+        generator.cpp = ["int next_id(int id) {", "++id;", "return id;", "}"]
+        generator.format_sources()
+        self.assertIn("  #: (Integer) -> Integer\n  def self.identity(id)", generator.ruby_source)
+        self.assertIn("\n    return id;\n", generator.cpp_source)
+
     def test_shared_accessors_and_read_only(self):
         getter = method("offset", result="Vector2")
         methods = [getter, getter, method("change", ["Vector2"]), method("blend", ["Vector2", "float"], "Vector2")]

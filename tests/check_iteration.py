@@ -17,7 +17,7 @@ def build(root, label):
 
 def copy_project(root):
     project = root / "demo"
-    for name in ("build.sh", "mise.toml"):
+    for name in ("build.sh", "mise.toml", ".rufo", ".clang-format"):
         shutil.copy2(name, root)
     for name in ("demo", "src"):
         shutil.copytree(name, root / name, ignore=shutil.ignore_patterns(".godot", "__pycache__"))
@@ -53,11 +53,19 @@ class IterationCheck:
         self.library = next(self.addon.glob("libgame.*"))
         self.host = self.library.with_name("libspinel" + self.library.suffix)
         self.initial = self.stamps()
+        names = self.cache / "binding-names.json"
+        stamp = names.stat().st_mtime_ns
+        (self.root / ".clang-format").touch()
+        build(self.root, "Reformat with identical settings")
+        assert names.stat().st_mtime_ns > stamp
+        assert self.stamps() == self.initial
+        self.binding_stamp = names.stat().st_mtime_ns
         build(self.root, "Unchanged")
         assert self.stamps() == self.initial
 
     def stamps(self):
-        files = [self.host, self.library, *self.cache.glob("*.o")]
+        files = [self.host, self.library, self.cache / "bindings.rb", self.cache / "bindings.inc",
+                 *self.cache.glob("*.o")]
         return {path.name: path.stat().st_mtime_ns for path in files}
 
     def check_edit(self, label, filename, old, new, metadata_changed=False):
@@ -70,6 +78,7 @@ class IterationCheck:
         after = self.stamps()
         for name in (self.host.name, "ruby.o", "runtime.o"):
             assert self.initial[name] == after[name], name
+        assert (self.cache / "binding-names.json").stat().st_mtime_ns == self.binding_stamp
         assert after[self.library.name] != before[self.library.name]
         assert (after["scripts.o"] != before["scripts.o"]) == metadata_changed
         path.write_text(original)

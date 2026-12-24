@@ -1,2 +1,4 @@
 [tools]
 godot = "4.8-stable"
+"gem:rufo" = "0.18.2"
+"pipx:clang-format" = "23.1.8"

@@ -116,7 +116,8 @@ def binding_metadata():
     # Binding discovery depends on the engine API and generator, not gameplay.
     cache = Path("build/binding-names.json")
     outputs = [cache, Path("build/bindings.inc"), Path("build/bindings.rb"), Path("build/bindings-skipped.txt")]
-    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path(__file__)]
+    inputs = [Path("build/extension_api.json"), Path("src/bindings.py"), Path(__file__),
+              Path(".rufo"), Path(".clang-format"), Path("mise.toml")]
     if all(p.exists() for p in outputs) and cache.stat().st_mtime_ns > max(p.stat().st_mtime_ns for p in inputs):
         return json.loads(cache.read_text())
     reserved = {name: sorted(names) for name, names in generate_bindings(update).items()}

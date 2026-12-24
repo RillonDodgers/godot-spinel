@@ -10,6 +10,8 @@ Open `player.tscn` and press F6 to run the movement demo. A regular Node2D with 
 
 Use mise, Python 3, Bash and Spinel 2026.12.22.1 on PATH. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make (`make`). The initial build fetches a pinned godot-cpp revision with authenticated GitHub CLI if installed, or Git otherwise. It uses mise, uv and SCons to build the required classes.
 
+Run `mise install` from the repository root to install Godot, Rufo and clang-format. The formatter backends use Ruby with RubyGems and either uv or pipx. The generator tests use the same tools.
+
 The build copies matching Spinel runtime sources into `build/runtime` and compiles a position-independent archive. It looks in `~/Downloads/spinel-2026.12.22.1` and then `../spinel`. Set `SPINEL_SRC` to override both paths.
 
 ```sh
@@ -185,6 +187,7 @@ Run the tests with the demo scenes at their checked-in defaults. The automatic r
 - `build.sh` dumps the mise-managed Godot API to `build/extension_api.json` on first build and when mise.toml changes. Delete the JSON to force a refresh. The build uses the pinned godot-cpp revision and the class profile in `src/profile.json`.
 - `src/bindings.py` selects binding classes with `TARGETS` independently of attachable script bases. `TYPES` defines conversions for bool, int, float, String, StringName, Vector2, Vector2i, Vector3 and Color. Numeric and boolean literal defaults are supported. Public instance methods can also return void. Properties reuse validated getter and setter methods. Generated Ruby and Spinel FFI live in `build/bindings.rb`, typed godot-cpp wrappers in `build/bindings.inc`, and exclusions with reasons in `build/bindings-skipped.txt`.
 - Godot 4.8 exposes 30 compatible Node2D methods including `global_translate`, `apply_scale`, `look_at` and `get_angle_to`. All ten local and global variants of `position`, `rotation`, `rotation_degrees`, `scale` and `skew` are read/write. Node or Transform2D values exclude three methods and two properties. Use `get_node_2d(path)` for a typed reference. Generated calls resolve a non-owning Godot instance ID and check its type. Vector2 arguments cross as two numbers. Results are copied immediately from a reusable buffer into independent Ruby values. Use `self.position = value` to write a changed vector back.
+- Rufo and clang-format format the complete bindings using `.rufo` and `.clang-format`. Changes to the API, generator, formatter pins in `mise.toml` or either style file trigger regeneration. Only changed formatted files are rewritten. Gameplay edits reuse cached bindings without running either formatter.
 - `src/generate.py` scans demo Ruby files outside addons and hidden directories. It generates `build/entry.rb` and `build/scripts.inc` for lifecycle dispatch. A content digest tracks scripts and helpers, including renames and deletions. Unchanged generated files keep their timestamps.
 - `src/ruby.cpp` registers the language, creates editor placeholders and dispatches runtime callbacks. Ruby hashes retain one object per attachment until detach or owner destruction. `src/runtime.c` catches Spinel exceptions. The original path-based node lookup, Label and SceneTree helpers remain in `src/game.rb` and `src/ruby.cpp`.
 
