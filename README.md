@@ -4,7 +4,7 @@ After building, run `mise exec -- godot --path demo` or open the project with `m
 
 Open `main.tscn` and press F6 for the original Ruby counter.
 
-Open `player.tscn` and press F6 to run the movement demo. A regular Node2D with `player.rb` attached moves the arrow right at 120 pixels per second. Edit `demo/lib/movement.rb` and press F6 again to try another speed.
+Open `player.tscn` and press F6 to run the movement demo. A regular Node2D with `player.rb` attached moves the arrow right at 120 pixels per second. While it runs, edit and save `demo/lib/movement.rb` to try another speed.
 
 ## First build on Apple Silicon or Linux x86-64
 
@@ -23,13 +23,17 @@ Restart Godot once after updating the native editor bridge. Subsequent gameplay 
 
 ## Edit and play
 
-Save Ruby edits and press F5. The plugin runs `./build.sh --editor` and starts a new game process on success. If compilation fails, **Spinel Build** shows the compiler output. Click the first recognized Ruby file and line to jump to it. The previous library stays intact. Fix the error, save and press F5 again. Saving a file does not automatically reload a running game.
+Press **F5**. The plugin runs `./build.sh --editor` before starting the game. While playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
+
+Rapid saves are grouped. If you save during a build, the plugin discards the outdated result and builds the latest files. The Output panel reports builds and module generations. On a compiler error, **Spinel Build** shows the compiler output. Click the first recognized Ruby file and line to jump to it. The running scene keeps going and the previous library stays intact. Fix the error and save to retry automatically. If the initial build fails, fix it and press Play again.
+
+Automatic reload requires an editor Play session with the debugger connected, a saved scene and a writable project filesystem supporting hard links. It watches saved `.rb` files, including helpers, outside hidden directories and the top-level `addons` directory. Unsaved buffers and scene-only edits do not trigger builds. Standalone command-line runs do not watch files.
 
 Use `./build.sh --editor --timing` for a breakdown of generation, Spinel, native compilation and linking. Editor builds use `-O0` for the generated game C and reuse a precompiled Spinel header on macOS. Run `./build.sh` for optimized gameplay (`-O2`). Each mode caches its own game object and switching modes relinks the library.
 
 ## Gameplay module replacement
 
-Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. Both libraries live in `demo/addons/godot_spinel/` with a `.dylib` suffix on macOS and `.so` on Linux. Restart the editor once when upgrading to this split.
+Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. Both libraries live in `demo/addons/godot_spinel/` with a `.dylib` suffix on macOS and `.so` on Linux. Run `./build.sh` and restart the editor once when upgrading the bridge.
 
 To exercise the replacement test after building, run `python3 -B tests/check_reload.py`. It builds two versions in a temporary project and runs one Godot process. The test alternates the player’s horizontal velocity between 360 and 800 pixels per second over 42 swaps, reusing the same PackedScene. It also checks an incompatible module, signal connections, pickups and forced GC.
 
@@ -123,6 +127,7 @@ python3 -B -m unittest discover -s tests
 python3 -B tests/check_exports.py
 python3 -B tests/check_iteration.py
 python3 -B tests/check_reload.py
+python3 -B tests/check_auto_reload.py
 mise exec -- godot --headless --path demo --script check_exports.rb
 mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
@@ -133,7 +138,7 @@ for fps in 30 60 120; do
 done
 ```
 
-Run the tests with the demo scenes at their checked-in defaults. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+Run the tests with the demo scenes at their checked-in defaults. The automatic reload test starts a headless editor and uses Play in a disposable project. It checks both save paths, movement, jumping, defaults, helper edits, failure recovery, overlapping saves, process identity, physics progress, signals and forced GC. It reports save-to-first-physics-tick latency and resident memory. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## How it works
 

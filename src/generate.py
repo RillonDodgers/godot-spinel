@@ -25,14 +25,19 @@ def binding_metadata():
     return reserved
 
 
+def ruby_files():
+    for file in sorted(Path("demo").rglob("*.rb")):
+        path = file.relative_to("demo")
+        if path.parts[0] != "addons" and not any(p.startswith(".") for p in path.parts):
+            yield file
+
+
 def generate():
     reserved = binding_metadata()
     scripts = []
     sources = sha256()
-    for file in sorted(Path("demo").rglob("*.rb")):
+    for file in ruby_files():
         path = file.relative_to("demo")
-        if path.parts[0] == "addons" or any(p.startswith(".") for p in path.parts):
-            continue
         source = file.read_text()
         # Include helpers and paths so edits, deletions and renames invalidate the build.
         sources.update(str(path).encode() + b"\0" + source.encode() + b"\0")

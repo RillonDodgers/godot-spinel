@@ -1,11 +1,12 @@
 """Build independent native units, publishing only a completely linked extension."""
+from hashlib import sha256
 from pathlib import Path
 import os
 import subprocess
 import sys
 from time import perf_counter
 
-from generate import generate, update
+from generate import generate, ruby_files, update
 
 BUILD = Path("build")
 RUNTIME = BUILD / "runtime/lib"
@@ -59,7 +60,35 @@ def spinel():
     return options
 
 
-def build(archive, target):
+def revision():
+    # Spinel reads require_relative dependencies after generation. Detect even
+    # edits reverted during compilation, before publishing or reusing its C.
+    try:
+        return {file: file.stat().st_ctime_ns for file in ruby_files()}
+    except FileNotFoundError:
+        return None
+
+
+def check_revision(initial):
+    if initial is None or revision() != initial:
+        # A later retry must run Spinel again, even if the edit was reverted.
+        (BUILD / "flags").unlink(missing_ok=True)
+        sys.exit(75 if "--watch" in sys.argv else "Ruby sources changed during build. Retry.")
+
+
+def warm_library(library, host):
+    # First dlopen of a fresh inode costs ~100 ms on Apple Silicon. Pay it in
+    # this short-lived build process before publication. No game_init here.
+    import ctypes
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        candidate = Path(directory) / library.name
+        os.link(library, candidate)
+        (candidate.parent / host.name).symlink_to(host.resolve())
+        ctypes.CDLL(str(candidate.resolve()))
+
+
+def build(archive, target, initial):
     started = perf_counter()
     generate()
     elapsed("Generation", started)
@@ -120,7 +149,14 @@ def build(archive, target):
     game_flags = (["-Wl,-dead_strip", "-Wl,-exported_symbol,_spinel_game"] if mac else
                   ["-Wl,--version-script=src/game.map", "-Wl,-rpath,$ORIGIN"])
     rebuild_host = stale(host, bridge, archive)
-    if rebuild_host or stale(target, scripts, runtime, collector, game, rt, host, "src/game.map") or not last.exists() or last.read_text() != mode:
+    # Each watch request needs a distinct inode even for identical generated C.
+    watch = "--watch" in sys.argv
+    if watch:
+        check_revision(initial)
+        if rebuild_host:
+            sys.exit("Spinel bridge changed. Rebuild and restart Godot.")
+    if (watch or rebuild_host or stale(target, scripts, runtime, collector, game, rt, host, "src/game.map")
+            or not last.exists() or last.read_text() != mode):
         start_link = perf_counter()
         # Stage both links before touching either installed library.
         dependency = host
@@ -129,16 +165,26 @@ def build(archive, target):
             subprocess.run([*link, bridge, archive, *host_flags, "-o", dependency], check=True)
         library = BUILD / target.name
         subprocess.run([*link, scripts, runtime, collector, game, rt, dependency, *game_flags, "-lm", "-o", library], check=True)
+        if watch and mac:
+            warm_library(library, host)
+        check_revision(initial)
         if rebuild_host:
             os.replace(dependency, host)
         os.replace(library, target)
         last.write_text(mode)
         elapsed("Link", start_link)
+    if watch:
+        print("SPINEL_GAME " + sha256(target.read_bytes()).hexdigest())
     elapsed("Native build total", started)
 
 
 if __name__ == "__main__":
     try:
-        build(Path(sys.argv[1]), Path(sys.argv[2]))
+        initial = revision()
+        try:
+            build(Path(sys.argv[1]), Path(sys.argv[2]), initial)
+        finally:
+            # Cover failed compilations and cached builds as well.
+            check_revision(initial)
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

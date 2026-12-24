@@ -13,6 +13,8 @@
 #include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/engine_debugger.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/resource_format_loader.hpp>
@@ -185,7 +187,13 @@ static void *open_game(const String &path) {
     return handle;
 }
 
-static Error load_game() {
+#ifdef __APPLE__
+static constexpr const char *game_path = "res://addons/godot_spinel/libgame.dylib";
+#else
+static constexpr const char *game_path = "res://addons/godot_spinel/libgame.so";
+#endif
+
+static Error load_game(const char *prepared = nullptr) {
     auto *os = OS::get_singleton();
     if (Engine::get_singleton()->is_editor_hint() || os->get_thread_caller_id() != os->get_main_thread_id())
         return ERR_UNAVAILABLE;
@@ -195,13 +203,9 @@ static Error load_game() {
     struct sigaction segv, bus;
     if (sigaction(SIGSEGV, nullptr, &segv) || sigaction(SIGBUS, nullptr, &bus)) return ERR_UNAVAILABLE;
     switching = true;
-#ifdef __APPLE__
-    const char *file = "res://addons/godot_spinel/libgame.dylib";
-#else
-    const char *file = "res://addons/godot_spinel/libgame.so";
-#endif
     dlerror();
-    void *candidate = open_game(ProjectSettings::get_singleton()->globalize_path(file));
+    void *candidate = prepared ? dlopen(prepared, RTLD_NOW | RTLD_LOCAL)
+                               : open_game(ProjectSettings::get_singleton()->globalize_path(game_path));
     auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(dlsym(candidate, "spinel_game")) : nullptr;
     const GameAPI *next = query ? query() : nullptr;
     bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
@@ -291,6 +295,7 @@ static int parse_exports(const String &source, std::vector<Export> &items, bool 
 }
 
 static ScriptLanguage *language;
+static bool watching = false;
 static PackedStringArray extensions() {
     PackedStringArray result;
     result.append("rb");
@@ -550,7 +555,48 @@ public:
     void _profiling_start() override { }
     void _profiling_stop() override { }
     void _profiling_set_save_native_calls(bool) override { }
-    void _frame() override { }
+    String requested_game;
+
+    bool capture(const String &message, const Array &data) {
+        if (message != "reload" || data.size() != 1) return false;
+        // Debugger messages can arrive inside a callback. Only queue work here.
+        requested_game = data[0];
+        return true;
+    }
+
+    void _frame() override {
+        if (requested_game.is_empty() || active_instance || switching) return;
+        auto *tree = Object::cast_to<SceneTree>(Engine::get_singleton()->get_main_loop());
+        Node *scene = tree ? tree->get_current_scene() : nullptr;
+        if (!scene || scene->is_queued_for_deletion()) return;
+        String digest = requested_game;
+        requested_game = String();
+        String path = scene->get_scene_file_path();
+        Ref<PackedScene> packed;
+        if (!path.is_empty()) packed = ResourceLoader::get_singleton()->load(path);
+        ERR_FAIL_COND_MSG(packed.is_null(), "Spinel: cannot restart unsaved scene");
+        // Pin the exact, prewarmed inode across verification and teardown.
+        // Each watch build is atomically published under a fresh inode.
+        String installed = ProjectSettings::get_singleton()->globalize_path(game_path);
+        auto name = (installed.get_base_dir() + "/.spinel-XXXXXX").utf8();
+        int fd = mkstemp(name.ptrw());
+        ERR_FAIL_COND_MSG(fd < 0, "Spinel: cannot reserve gameplay path");
+        close(fd);
+        unlink(name.get_data());
+        ERR_FAIL_COND_MSG(link(installed.utf8().get_data(), name.get_data()) != 0, "Spinel: cannot pin gameplay");
+        if (FileAccess::get_sha256(String::utf8(name.get_data())) != digest) {
+            unlink(name.get_data());
+            WARN_PRINT("Spinel: skipped superseded gameplay build");
+            return;
+        }
+        tree->unload_current_scene();
+        Error status = load_game(name.get_data());
+        unlink(name.get_data());
+        if (status != OK)
+            WARN_PRINT(String("Spinel: gameplay reload rejected, restoring previous code. Error ") + String::num_int64(status));
+        ERR_FAIL_COND_MSG(tree->change_scene_to_packed(packed) != OK, "Spinel: scene restart failed");
+        if (status == OK) UtilityFunctions::print("Spinel: loaded generation ", generation, " for ", path);
+    }
     bool _handles_global_class_type(const String &p_type) const override { return {}; }
     Dictionary _get_global_class_name(const String &p_path) const override { return {}; }
 };
@@ -844,6 +890,11 @@ static void start(ModuleInitializationLevel level) {
     ResourceSaver::get_singleton()->add_resource_format_saver(saver);
     if (!Engine::get_singleton()->is_editor_hint()) {
         ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run build.sh.");
+        auto *debugger = EngineDebugger::get_singleton();
+        if (OS::get_singleton()->has_feature("editor") && debugger->is_active()) {
+            debugger->register_message_capture("spinel", callable_mp(static_cast<RubyLanguage *>(language), &RubyLanguage::capture));
+            watching = true;
+        }
     }
 }
 
@@ -855,6 +906,7 @@ static void stop(ModuleInitializationLevel level) {
     saver.unref();
     loader.unref();
     Engine::get_singleton()->unregister_script_language(language);
+    if (watching) EngineDebugger::get_singleton()->unregister_message_capture("spinel");
     memdelete(language);
     language = nullptr;
     if (game_handle && !live_instances) {
