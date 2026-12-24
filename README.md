@@ -167,7 +167,7 @@ The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blo
 
 ## Binding coverage
 
-The [coverage report](docs/roadmap.md) tracks 18 classes in the default demo and 93 in the optional expanded build. Both include Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
+The [coverage report](benchmarks/compilation.md#coverage-and-correctness) tracks 18 classes in the default demo and 93 in the optional expanded build. Both include Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
 
 Enums and flags have scoped integer constants. Combine flags with `|`.
 
@@ -194,7 +194,7 @@ get_ray_cast_2d("Ray").force_raycast_update
 Godot::InputMap.has_action("ui_left")
 ```
 
-Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md) and [binding exclusions](docs/roadmap.md#expanded-build-results).
+Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md). Run `SPINEL_PROFILE=expanded mise run coverage` to inspect exclusions for the expanded profile in `build/coverage.txt`.
 
 ## Performance on Apple Silicon
 
