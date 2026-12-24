@@ -70,7 +70,7 @@ def generate():
               "  def self.dispatch(index, id, event, delta, token, argument)", "    case index"]
     if not scripts:
         lines.append("    when -1 then nil")
-    table = ['#include "scripts.h"', 'const ScriptInfo scripts[] = {']
+    table = ["static const ScriptInfo scripts[] = {"]
     for i, (path, name, base, methods, exports) in enumerate(scripts):
         start = "_initialize" if base == "SceneTree" else "_ready"
         slot = f"$instances_{i}[id]"
@@ -95,7 +95,7 @@ def generate():
     counts = " + ".join(f"$instances_{i}.length" for i in range(len(scripts)))
     lines += ["    end", "    0", "  end", "  def self.instance_count", "    " + (counts or "0"), "  end", "end"]
     update("build/entry.rb", "\n".join(lines) + "\n")
-    update("build/scripts.cpp", "\n".join(table + ["};", f"const unsigned script_count = {len(scripts)};", ""]))
+    update("build/scripts.inc", "\n".join(table + ["};", f"const unsigned script_count = {len(scripts)};", ""]))
     # Keep editor validation in sync with inherited Godot names and Ruby helpers.
     rules = [f"static const char *export_pattern = {json.dumps(DECLARATION)};",
              "static const struct { const char *base, *names; } export_reserved[] = {"]

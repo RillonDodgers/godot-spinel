@@ -15,7 +15,7 @@ def build(root, label):
     print(f"Wall time {(perf_counter() - start) * 1000:.1f} ms", flush=True)
 
 
-def check(root):
+def copy_project(root):
     project = root / "demo"
     for name in ("build.sh", "mise.toml"):
         shutil.copy2(name, root)
@@ -25,14 +25,22 @@ def check(root):
     cache.mkdir()
     for name in ("extension_api.json", "cpp", "runtime"):
         (cache / name).symlink_to((Path("build") / name).resolve(strict=True))
+    return project
+
+
+def check(root):
+    project = copy_project(root)
+    cache = root / "build"
     addon = project / "addons/godot_spinel"
     shutil.copyfile("tests/exports/live.gd", addon / "live.gd")
     config = addon / "plugin.cfg"
     config.write_text(config.read_text().replace("plugin.gd", "live.gd"))
     build(root, "Initial")
     library = next(addon.glob("libgame.*"))
+    host = library.with_name("libspinel" + library.suffix)
+
     def stamps():
-        return {p.name: p.stat().st_mtime_ns for p in [library, *cache.glob("*.o")]}
+        return {p.name: p.stat().st_mtime_ns for p in [host, library, *cache.glob("*.o")]}
     initial = stamps()
     build(root, "Unchanged")
     assert stamps() == initial
@@ -48,7 +56,7 @@ def check(root):
         before = stamps()
         build(root, label)
         after = stamps()
-        for name in ("ruby.o", "runtime.o"):
+        for name in (host.name, "ruby.o", "runtime.o"):
             assert initial[name] == after[name], name
         assert after[library.name] != before[library.name]
         assert (after["scripts.o"] != before["scripts.o"]) == (label == "Export")

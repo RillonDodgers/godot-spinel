@@ -192,7 +192,7 @@ def emit_method(owner, name, signature, ffi, cpp, singleton):
     comparison = " != 0" if signature.result == "bool" else ""
     ruby = [f'    def {prefix}{name}({", ".join(args)})',
             f'      Godot.{symbol}({", ".join(values)}){comparison}']
-    cpp.extend([f'extern "C" {ret} {symbol}({", ".join(params)}) {{',
+    cpp.extend([f'extern "C" GDE_EXPORT {ret} {symbol}({", ".join(params)}) {{',
                 f'    auto *self = {receiver};'])
     call = f'self->{name}({", ".join(native)})'
     if result and result.ffi == "str":

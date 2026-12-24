@@ -66,21 +66,28 @@ def build(archive, target):
     editor = "--editor" in sys.argv
     mode = "editor" if editor else "optimized"
     game = BUILD / f"game-{mode}.o"
-    objects = [BUILD / "ruby.o", BUILD / "scripts.o", BUILD / "runtime.o", game]
+    bridge = BUILD / "ruby.o"
+    scripts = BUILD / "scripts.o"
+    runtime = BUILD / "runtime.o"
+    collector = BUILD / "module_gc.o"
+    host = target.with_name("libspinel" + target.suffix)
     rt = RUNTIME / "libspinel_rt_pic.a"
 
     # Compiling script metadata no longer pulls in any Godot headers.
     native = [
-        (objects[0], "src/ruby.cpp", ["c++", *BRIDGE], "src/scripts.h",
+        (collector, "src/module_gc.c", ["cc", "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
+                                        "-Ibuild/runtime/lib/regexp", "-Ibuild/runtime/lib/regexp/shim"],
+         RUNTIME / "sp_gc.c", rt),
+        (bridge, "src/ruby.cpp", ["c++", *BRIDGE], "src/scripts.h",
          "build/bindings.inc", "build/export_rules.inc", archive),
-        (objects[1], "build/scripts.cpp", ["c++", "-std=c++17", "-Isrc", "-fPIC",
-                                           "-fvisibility=hidden"], "src/scripts.h"),
+        (scripts, "src/module.cpp", ["c++", "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
+         "build/scripts.inc", "src/scripts.h"),
     ]
 
     def gameplay():
         flags = ["cc", "-fPIC", *spinel(), "-Ibuild", "-Ibuild/runtime/lib",
                  "-Ibuild/runtime/lib/regexp", "-Wno-comment", "-Wno-unused-value"]
-        compile_unit(objects[2], "src/runtime.c", [*flags, "-O2"], "build/game.h", "build/cflags", rt)
+        compile_unit(runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", "build/cflags", rt)
         flags.append("-O0" if editor else "-O2")
         deps = ["build/cflags", rt]
         if sys.platform == "darwin":
@@ -106,11 +113,24 @@ def build(archive, target):
         gameplay()
 
     last = BUILD / "linked-mode"
-    if stale(target, *objects, archive, rt) or not last.exists() or last.read_text() != mode:
-        link = ["-dynamiclib"] if sys.platform == "darwin" else ["-shared", "-Wl,-z,defs"]
+    mac = sys.platform == "darwin"
+    link = ["c++", "-dynamiclib"] if mac else ["c++", "-shared", "-Wl,-z,defs"]
+    host_flags = ["-install_name", "@loader_path/" + host.name] if mac else ["-Wl,-soname," + host.name, "-ldl"]
+    # Keep each Spinel kernel and its GC globals private to its own module.
+    game_flags = (["-Wl,-dead_strip", "-Wl,-exported_symbol,_spinel_game"] if mac else
+                  ["-Wl,--version-script=src/game.map", "-Wl,-rpath,$ORIGIN"])
+    rebuild_host = stale(host, bridge, archive)
+    if rebuild_host or stale(target, scripts, runtime, collector, game, rt, host, "src/game.map") or not last.exists() or last.read_text() != mode:
         start_link = perf_counter()
+        # Stage both links before touching either installed library.
+        dependency = host
+        if rebuild_host:
+            dependency = BUILD / host.name
+            subprocess.run([*link, bridge, archive, *host_flags, "-o", dependency], check=True)
         library = BUILD / target.name
-        subprocess.run(["c++", *link, *objects, archive, rt, "-lm", "-o", library], check=True)
+        subprocess.run([*link, scripts, runtime, collector, game, rt, dependency, *game_flags, "-lm", "-o", library], check=True)
+        if rebuild_host:
+            os.replace(dependency, host)
         os.replace(library, target)
         last.write_text(mode)
         elapsed("Link", start_link)

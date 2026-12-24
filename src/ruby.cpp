@@ -1,4 +1,9 @@
 #include "scripts.h"
+#include <dlfcn.h>
+#include <signal.h>
+#include <unistd.h>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -26,8 +31,6 @@ using namespace godot;
 #include <godot_cpp/classes/packed_scene.hpp>
 
 
-extern "C" void game_init();
-extern "C" int run_ruby(int index, int64_t id, int event, double delta, int token, int64_t argument);
 static thread_local Object *current;
 static CharString result_text;
 
@@ -43,24 +46,24 @@ static Node *lookup(uint64_t root_id, const char *path) {
     return root ? root->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
 }
 
-extern "C" uint64_t gs_current_id() {
+extern "C" GDE_EXPORT uint64_t gs_current_id() {
     ERR_FAIL_NULL_V(current, 0);
     return current->get_instance_id();
 }
-extern "C" uint64_t gs_node2d_id(uint64_t root_id, const char *path) {
+extern "C" GDE_EXPORT uint64_t gs_node2d_id(uint64_t root_id, const char *path) {
     auto *node = Object::cast_to<Node2D>(lookup(root_id, path));
     ERR_FAIL_NULL_V(node, 0);
     return node->get_instance_id();
 }
 #include "bindings.inc"
 
-extern "C" void gs_queue_free(uint64_t id) {
+extern "C" GDE_EXPORT void gs_queue_free(uint64_t id) {
     auto *node = Object::cast_to<Node>(ObjectDB::get_instance(id));
     ERR_FAIL_NULL(node);
     node->queue_free();
 }
 
-extern "C" uint64_t gs_spawn_scene(uint64_t parent_id, const char *path, const char *name, double x, double y) {
+extern "C" GDE_EXPORT uint64_t gs_spawn_scene(uint64_t parent_id, const char *path, const char *name, double x, double y) {
     auto *parent = Object::cast_to<Node>(ObjectDB::get_instance(parent_id));
     ERR_FAIL_NULL_V(parent, 0);
     Ref<PackedScene> scene = ResourceLoader::get_singleton()->load(String::utf8(path));
@@ -79,31 +82,31 @@ extern "C" uint64_t gs_spawn_scene(uint64_t parent_id, const char *path, const c
     return id;
 }
 
-extern "C" void gs_set_text(uint64_t root_id, const char *path, const char *value) {
+extern "C" GDE_EXPORT void gs_set_text(uint64_t root_id, const char *path, const char *value) {
     Label *label = Object::cast_to<Label>(lookup(root_id, path));
     ERR_FAIL_NULL_MSG(label, "Ruby expected a Label at " + String::utf8(path));
     label->set_text(String::utf8(value));
 }
-extern "C" const char *gs_get_text(uint64_t root_id, const char *path) {
+extern "C" GDE_EXPORT const char *gs_get_text(uint64_t root_id, const char *path) {
     auto *label = Object::cast_to<Label>(lookup(root_id, path));
     return label ? as_utf8(label->get_text()) : "";
 }
-extern "C" const char *gs_script_path(uint64_t root_id, const char *path) {
+extern "C" GDE_EXPORT const char *gs_script_path(uint64_t root_id, const char *path) {
     Node *node = lookup(root_id, path);
     ERR_FAIL_NULL_V(node, "");
     Ref<Script> script = node->get_script();
     return script.is_valid() ? as_utf8(script->get_path()) : "";
 }
-extern "C" const char *gs_node_class(uint64_t root_id, const char *path) {
+extern "C" GDE_EXPORT const char *gs_node_class(uint64_t root_id, const char *path) {
     Node *node = lookup(root_id, path);
     return node ? as_utf8(node->get_class()) : "";
 }
-extern "C" void gs_set_process(uint64_t root_id, const char *path, int enabled) {
+extern "C" GDE_EXPORT void gs_set_process(uint64_t root_id, const char *path, int enabled) {
     Node *node = lookup(root_id, path);
     ERR_FAIL_NULL(node);
     node->set_process(enabled != 0);
 }
-extern "C" void gs_set_script(uint64_t root_id, const char *path, const char *resource) {
+extern "C" GDE_EXPORT void gs_set_script(uint64_t root_id, const char *path, const char *resource) {
     Node *node = lookup(root_id, path);
     ERR_FAIL_NULL(node);
     if (!*resource) {
@@ -116,7 +119,7 @@ extern "C" void gs_set_script(uint64_t root_id, const char *path, const char *re
     node->set_process(node->has_method("_process"));
     node->set_physics_process(node->has_method("_physics_process"));
 }
-extern "C" int gs_add_scene(const char *path, const char *name) {
+extern "C" GDE_EXPORT int gs_add_scene(const char *path, const char *name) {
     auto *tree = Object::cast_to<SceneTree>(current);
     ERR_FAIL_NULL_V(tree, 0);
     Ref<PackedScene> scene = ResourceLoader::get_singleton()->load(String::utf8(path));
@@ -127,7 +130,7 @@ extern "C" int gs_add_scene(const char *path, const char *name) {
     tree->get_root()->add_child(node);
     return 1;
 }
-extern "C" void gs_quit(int code) {
+extern "C" GDE_EXPORT void gs_quit(int code) {
     auto *tree = Object::cast_to<SceneTree>(current);
     ERR_FAIL_NULL(tree);
     tree->quit(code);
@@ -151,9 +154,82 @@ int ScriptInfo::arity(const StringName &method) const {
     return -1;
 }
 
+static thread_local struct Instance *active_instance = nullptr;
+// A module owns its Spinel kernel, GC roots, dispatch code and script table.
+// Keep its handle alive for every attachment, including nested notifications.
+static void *game_handle = nullptr;
+static const GameAPI *game = nullptr;
+static unsigned live_instances = 0;
+static uint64_t generation = 0;
+static bool switching = false;
+
+static void *open_game(const String &path) {
+    if (!game_handle) return dlopen(path.utf8().get_data(), RTLD_NOW | RTLD_LOCAL);
+
+    // dlopen can return the existing image for the same pathname even after
+    // atomic replacement. Give each candidate a fresh inode beside the bridge.
+    auto bytes = FileAccess::get_file_as_bytes(path);
+    if (bytes.is_empty()) return nullptr;
+    auto name = (path.get_base_dir() + "/.spinel-XXXXXX").utf8();
+    int fd = mkstemp(name.ptrw());
+    if (fd < 0) return nullptr;
+    int64_t offset = 0;
+    while (offset < bytes.size()) {
+        ssize_t count = write(fd, bytes.ptr() + offset, bytes.size() - offset);
+        if (count <= 0) break;
+        offset += count;
+    }
+    bool ready = close(fd) == 0 && offset == bytes.size();
+    void *handle = ready ? dlopen(name.get_data(), RTLD_NOW | RTLD_LOCAL) : nullptr;
+    unlink(name.get_data());
+    return handle;
+}
+
+static Error load_game() {
+    auto *os = OS::get_singleton();
+    if (Engine::get_singleton()->is_editor_hint() || os->get_thread_caller_id() != os->get_main_thread_id())
+        return ERR_UNAVAILABLE;
+    if (switching || live_instances || active_instance) return ERR_BUSY;
+    // Spinel constructors and stack guard initialization can install fault
+    // handlers. Never leave a process-wide pointer into an unloadable module.
+    struct sigaction segv, bus;
+    if (sigaction(SIGSEGV, nullptr, &segv) || sigaction(SIGBUS, nullptr, &bus)) return ERR_UNAVAILABLE;
+    switching = true;
+#ifdef __APPLE__
+    const char *file = "res://addons/godot_spinel/libgame.dylib";
+#else
+    const char *file = "res://addons/godot_spinel/libgame.so";
+#endif
+    dlerror();
+    void *candidate = open_game(ProjectSettings::get_singleton()->globalize_path(file));
+    auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(dlsym(candidate, "spinel_game")) : nullptr;
+    const GameAPI *next = query ? query() : nullptr;
+    bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
+                 next->initialize && next->dispatch && next->scripts && next->initialize();
+    sigaction(SIGSEGV, &segv, nullptr);
+    sigaction(SIGBUS, &bus, nullptr);
+    Error result = OK;
+    if (valid) {
+        void *previous = game_handle;
+        game_handle = candidate;
+        game = next;
+        ++generation;
+        if (previous) dlclose(previous);
+    } else if (candidate) {
+        dlclose(candidate);
+        result = ERR_INVALID_DATA;
+    } else {
+        if (const char *error = dlerror()) WARN_PRINT(String::utf8(error));
+        result = ERR_CANT_OPEN;
+    }
+    switching = false;
+    return result;
+}
+
 static const ScriptInfo *find_script(const String &path) {
-    for (unsigned i = 0; i < script_count; ++i)
-        if (path == scripts[i].path) return &scripts[i];
+    if (!game) return nullptr;
+    for (unsigned i = 0; i < game->script_count; ++i)
+        if (path == game->scripts[i].path) return &game->scripts[i];
     return nullptr;
 }
 
@@ -224,6 +300,7 @@ static PackedStringArray extensions() {
 class RubyScript : public ScriptExtension {
     GDCLASS(RubyScript, ScriptExtension)
     String source;
+    mutable uint64_t exports_generation = 0;
     mutable bool exports_loaded = false;
     mutable std::vector<Export> exports;
     mutable std::vector<GDExtensionPropertyInfo> properties;
@@ -240,6 +317,13 @@ protected:
     static void _bind_methods() {}
 public:
     const std::vector<Export> &get_exports() const {
+        // PackedScene and Script resources can survive a scene teardown.
+        if (exports_generation != generation) {
+            exports_generation = generation;
+            properties.clear();
+            exports.clear();
+            exports_loaded = false;
+        }
         if (!exports_loaded && !get_path().is_empty()) {
             exports_loaded = true;
             const auto *info = find_script(get_path());
@@ -262,7 +346,7 @@ public:
         return -1;
     }
     bool _can_instantiate() const override {
-        return !Engine::get_singleton()->is_editor_hint() && find_script(get_path());
+        return !Engine::get_singleton()->is_editor_hint() && !switching && find_script(get_path());
     }
     StringName _get_instance_base_type() const override {
         // An open editor can have an older compiled table than the source on disk.
@@ -356,8 +440,11 @@ public:
 class RubyLanguage : public ScriptLanguageExtension {
     GDCLASS(RubyLanguage, ScriptLanguageExtension)
 protected:
-    static void _bind_methods() {}
+    static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("reload_gameplay"), &RubyLanguage::reload_gameplay);
+    }
 public:
+    Error reload_gameplay() { return load_game(); }
     String _get_name() const override { return "Ruby"; }
     String _get_type() const override { return "RubyScript"; }
     String _get_extension() const override { return "rb"; }
@@ -516,7 +603,6 @@ struct Connection {
     StringName name;
     Callable callback;
 };
-static thread_local struct Instance *active_instance = nullptr;
 struct Instance {
     Object *owner;
     Ref<RubyScript> script;
@@ -535,7 +621,7 @@ struct Instance {
         active_instance = this;
         Object *previous = current;
         current = owner;
-        bool ok = run_ruby(int(info - scripts), id, event, delta, token, argument);
+        bool ok = game->dispatch(int(info - game->scripts), id, event, delta, token, argument);
         active_instance = previous_instance;
         current = previous;
         return ok;
@@ -549,43 +635,43 @@ static Variant *export_value(uint64_t id, int script, int slot) {
     auto *instance = owner == current ? active_instance :
         static_cast<Instance *>(gdextension_interface::object_get_script_instance(owner->_owner, language->_owner));
     ERR_FAIL_NULL_V(instance, nullptr);
-    ERR_FAIL_COND_V(instance->info - scripts != script, nullptr);
+    ERR_FAIL_COND_V(instance->info - game->scripts != script, nullptr);
     ERR_FAIL_INDEX_V(slot, int(instance->values.size()), nullptr);
     return &instance->values[slot];
 }
 
-extern "C" double gs_export_float(uint64_t id, int script, int slot) {
+extern "C" GDE_EXPORT double gs_export_float(uint64_t id, int script, int slot) {
     auto *v = export_value(id, script, slot);
     return v ? double(*v) : 0.0;
 }
-extern "C" int64_t gs_export_int(uint64_t id, int script, int slot) {
+extern "C" GDE_EXPORT int64_t gs_export_int(uint64_t id, int script, int slot) {
     auto *v = export_value(id, script, slot);
     return v ? int64_t(*v) : 0;
 }
-extern "C" int gs_export_bool(uint64_t id, int script, int slot) {
+extern "C" GDE_EXPORT int gs_export_bool(uint64_t id, int script, int slot) {
     auto *v = export_value(id, script, slot);
     return v && bool(*v);
 }
-extern "C" const char *gs_export_string(uint64_t id, int script, int slot) {
+extern "C" GDE_EXPORT const char *gs_export_string(uint64_t id, int script, int slot) {
     auto *v = export_value(id, script, slot);
     return v ? as_utf8(String(*v)) : "";
 }
-extern "C" void gs_set_export_float(uint64_t id, int script, int slot, double value) {
+extern "C" GDE_EXPORT void gs_set_export_float(uint64_t id, int script, int slot, double value) {
     if (auto *v = export_value(id, script, slot)) *v = value;
 }
-extern "C" void gs_set_export_int(uint64_t id, int script, int slot, int64_t value) {
+extern "C" GDE_EXPORT void gs_set_export_int(uint64_t id, int script, int slot, int64_t value) {
     if (auto *v = export_value(id, script, slot)) *v = value;
 }
-extern "C" void gs_set_export_bool(uint64_t id, int script, int slot, int value) {
+extern "C" GDE_EXPORT void gs_set_export_bool(uint64_t id, int script, int slot, int value) {
     if (auto *v = export_value(id, script, slot)) *v = value != 0;
 }
-extern "C" void gs_set_export_string(uint64_t id, int script, int slot, const char *value) {
+extern "C" GDE_EXPORT void gs_set_export_string(uint64_t id, int script, int slot, const char *value) {
     if (auto *v = export_value(id, script, slot)) *v = String::utf8(value);
 }
 
 // Godot retains only a callable on the owner and a small slot number.
 // The GC-traced Ruby attachment retains the actual block.
-extern "C" int gs_connect(uint64_t owner, const char *name, int count, int token) {
+extern "C" GDE_EXPORT int gs_connect(uint64_t owner, const char *name, int count, int token) {
     ERR_FAIL_COND_V(!active_instance || current->get_instance_id() != owner, 0);
     auto &connections = active_instance->connections;
     ERR_FAIL_COND_V(token != int(connections.size()), 0);
@@ -717,6 +803,7 @@ static GDExtensionScriptInstanceInfo3 callbacks() {
                 instance->owner->disconnect(connection.name, connection.callback);
         }
         instance->send(DETACH);
+        --live_instances;
         delete instance;
     };
     return info;
@@ -730,7 +817,9 @@ void *RubyScript::_instance_create(Object *obj) const {
     static int64_t next_id = 0;
     auto *instance = new Instance{obj, Ref<RubyScript>(const_cast<RubyScript *>(this)), script, ++next_id};
     for (const auto &item : get_exports()) instance->values.push_back(item.initial);
+    ++live_instances;
     if (!instance->send(ATTACH)) {
+        --live_instances;
         delete instance;
         return nullptr;
     }
@@ -753,7 +842,9 @@ static void start(ModuleInitializationLevel level) {
     saver.instantiate();
     ResourceLoader::get_singleton()->add_resource_format_loader(loader);
     ResourceSaver::get_singleton()->add_resource_format_saver(saver);
-    if (!Engine::get_singleton()->is_editor_hint()) game_init();
+    if (!Engine::get_singleton()->is_editor_hint()) {
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run build.sh.");
+    }
 }
 
 static void stop(ModuleInitializationLevel level) {
@@ -766,6 +857,11 @@ static void stop(ModuleInitializationLevel level) {
     Engine::get_singleton()->unregister_script_language(language);
     memdelete(language);
     language = nullptr;
+    if (game_handle && !live_instances) {
+        game = nullptr;
+        dlclose(game_handle);
+        game_handle = nullptr;
+    }
 }
 
 extern "C" GDExtensionBool GDE_EXPORT spinel_entry(GDExtensionInterfaceGetProcAddress get,

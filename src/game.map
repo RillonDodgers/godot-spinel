@@ -1,0 +1,4 @@
+{
+    global: spinel_game;
+    local: *;
+};
