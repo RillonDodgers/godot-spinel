@@ -1,5 +1,11 @@
 # Ruby scripts for Godot 4.8
 
+Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ruby to C and the build produces native code before Play and during export. Generated bindings let gameplay scripts call Godot without writing C glue for each script.
+
+[Build](#first-build-on-apple-silicon-or-linux-x86-64) · [Attach a script](#attach-a-script) · [Binding coverage](#binding-coverage) · [Tests](#run-the-tests) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
+
+## Try the demos
+
 After building, run `mise exec -- godot --path demo` or open the project with `mise exec -- godot --editor --path demo` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect yellow squares and avoid red blocks. Hitting red returns you to the beginning of that section with your score intact. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
 
 Open `main.tscn` and press F6 for the original Ruby counter.
@@ -115,6 +121,8 @@ end
 
 The demo reuses a Vector2 allocated in `initialize` to avoid allocating one every frame. Helpers can define ordinary Ruby classes or modules. Spinel follows literal `require_relative` paths at compile time. Only files declaring a supported Godot subclass enter the attachment registry.
 
+Node2D supports `global_translate`, `apply_scale`, `look_at` and `get_angle_to`. Vector getters return independent copies. After changing a vector, write it back with `self.position = value`.
+
 ## Signals and scrolling terrain
 
 The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins. The live scene count is bounded. The score history stores one key per pickup for the life of the run.
@@ -139,6 +147,8 @@ The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blo
 
 ## Binding coverage
 
+Generated bindings cover CanvasItem, Node2D, CollisionObject2D, PhysicsBody2D, CharacterBody2D, Area2D and the Input and Engine singletons. They support bool, int, float, String, StringName, Vector2, Vector2i, Vector3 and Color, plus void returns and numeric or boolean literal defaults. See the [coverage baseline and expansion plan](docs/roadmap.md).
+
 Run `./build.sh --coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
 
 To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `src/profile.json` includes it or a subclass. Singleton methods are generated as class methods, for example `Godot::Input.get_axis("ui_left", "ui_right")`. New attachable bases also need lifecycle and editor support.
@@ -146,18 +156,6 @@ To enable another class, add it to `TARGETS` in `src/bindings.py` and ensure `sr
 ## Performance on Apple Silicon
 
 After the first build and macOS template setup, run `python3 -B benchmarks/run.py`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
-
-On an M1 Pro with Godot 4.8, five processes per build gave these median wall times. The platformer interval includes physics and the input driver. Headless intervals do not predict rendered frame rates.
-
-| Work | Ruby 8.4 | Ruby 8.5 | Typed GDScript | C# |
-| --- | ---: | ---: | ---: | ---: |
-| 500,000 numeric steps | 2.27 ms | 2.25 ms | 10.64 ms | 2.24 ms |
-| 50,000 position read/write pairs | 4.75 ms | 4.86 ms | 3.13 ms | 1.66 ms |
-| 2,000 callbacks in one frame | 847 µs | 133 µs | 171 µs | 95 µs |
-| 20,000 signal deliveries | 11.99 ms | 3.56 ms | 2.31 ms | 1.97 ms |
-| Platformer physics interval | 76 µs | 76 µs | 76 µs | 76 µs |
-
-Compiled Ruby is competitive for scalar simulation and ordinary platformer logic. The bridge now interns fixed callback names once and identifies SceneTree owners at attachment. The example game's median stayed flat. In tight loops reuse Ruby vectors and keep intermediate state local. C# was about 11× faster for fresh vectors and 2.9× faster for position pairs. Profile binding traffic and signal volume before choosing a frame budget.
 
 ## Run the tests
 
@@ -182,15 +180,10 @@ done
 
 Run the tests with the demo scenes at their checked-in defaults. The automatic reload test starts a headless editor and uses Play in a disposable project. It checks both save paths, movement, jumping, defaults, helper edits, failure recovery, overlapping saves, process identity, physics progress, signals and forced GC. It reports save-to-first-physics-tick latency and resident memory. The Inspector test edits a temporary copy, reopens it in another editor process and runs it with the same native library. The iteration test times four warm builds, checks object reuse and exercises live Inspector updates, external edits, error navigation and recovery in a disposable platformer. The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The five Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
-## How it works
-
-- `build.sh` dumps the mise-managed Godot API to `build/extension_api.json` on first build and when mise.toml changes. Delete the JSON to force a refresh. The build uses the pinned godot-cpp revision and the class profile in `src/profile.json`.
-- `src/bindings.py` selects binding classes with `TARGETS` independently of attachable script bases. `TYPES` defines conversions for bool, int, float, String, StringName, Vector2, Vector2i, Vector3 and Color. Numeric and boolean literal defaults are supported. Public instance methods can also return void. Properties reuse validated getter and setter methods. Generated Ruby and Spinel FFI live in `build/bindings.rb`, typed godot-cpp wrappers in `build/bindings.inc`, and exclusions with reasons in `build/bindings-skipped.txt`.
-- Godot 4.8 exposes 30 compatible Node2D methods including `global_translate`, `apply_scale`, `look_at` and `get_angle_to`. All ten local and global variants of `position`, `rotation`, `rotation_degrees`, `scale` and `skew` are read/write. Node or Transform2D values exclude three methods and two properties. Use `get_node_2d(path)` for a typed reference. Generated calls resolve a non-owning Godot instance ID and check its type. Vector2 arguments cross as two numbers. Results are copied immediately from a reusable buffer into independent Ruby values. Use `self.position = value` to write a changed vector back.
-- Rufo and clang-format format the complete bindings using `.rufo` and `.clang-format`. Changes to the API, generator, formatter pins in `mise.toml` or either style file trigger regeneration. Only changed formatted files are rewritten. Gameplay edits reuse cached bindings without running either formatter.
-- `src/generate.py` scans demo Ruby files outside addons and hidden directories. It generates `build/entry.rb` and `build/scripts.inc` for lifecycle dispatch. A content digest tracks scripts and helpers, including renames and deletions. Unchanged generated files keep their timestamps.
-- `src/ruby.cpp` registers the language, creates editor placeholders and dispatches runtime callbacks. Ruby hashes retain one object per attachment until detach or owner destruction. `src/runtime.c` catches Spinel exceptions. The original path-based node lookup, Label and SceneTree helpers remain in `src/game.rb` and `src/ruby.cpp`.
-
 ## Prototype limits
 
 Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, other export targets and debugging remain open.
+
+## Contributing
+
+See [how Godot runs compiled Ruby](docs/architecture.md) for the generator, bridge, reload and export implementation. The [roadmap](docs/roadmap.md) lists proposed work and acceptance checks. Use `git log --oneline` for project history or `git log -p -- src/bindings.py` to trace changes to the generator.
