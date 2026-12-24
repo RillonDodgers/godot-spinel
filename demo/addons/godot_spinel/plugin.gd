@@ -79,6 +79,27 @@ func _enter_tree() -> void:
 	add_export_plugin(exporter)
 	add_debugger_plugin(debugger_plugin)
 	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_refresh_scripts)
+	EditorInterface.get_script_editor().editor_script_changed.connect(_ruby_indentation)
+	EditorInterface.get_editor_settings().settings_changed.connect(_ruby_indentation, CONNECT_DEFERRED)
+	_ruby_indentation.call_deferred()
+
+func _ruby_indentation(_script: Script = null) -> void:
+	var editor := EditorInterface.get_script_editor()
+	var scripts := editor.get_open_scripts()
+	var tabs := editor.get_open_script_editors()
+	# Godot 4.8 lists both in tab order, but only the editors include plain text files.
+	if scripts.size() != tabs.size():
+		_set_ruby_indentation(editor.get_current_script(), editor.get_current_editor())
+		return
+	for i in scripts.size():
+		_set_ruby_indentation(scripts[i], tabs[i])
+
+func _set_ruby_indentation(script: Script, tab: ScriptEditorBase) -> void:
+	if script and script.resource_path.ends_with(".rb") and tab:
+		var code := tab.get_base_editor() as CodeEdit
+		if code:
+			code.indent_use_spaces = true
+			code.indent_size = 2
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and is_inside_tree():
@@ -101,6 +122,8 @@ func _refresh_scripts() -> void:
 				ruby.source_code = file.get_as_text()
 
 func _exit_tree() -> void:
+	EditorInterface.get_script_editor().editor_script_changed.disconnect(_ruby_indentation)
+	EditorInterface.get_editor_settings().settings_changed.disconnect(_ruby_indentation)
 	remove_export_plugin(exporter)
 	exporter.build_finished.disconnect(_export_result)
 	remove_debugger_plugin(debugger_plugin)

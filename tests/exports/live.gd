@@ -73,8 +73,18 @@ func run() -> void:
     if not check(editor.get_current_script() == ruby and editor.get_current_editor().get_base_editor().get_caret_line() == line - 1, "error navigation"): return
     var buffer = editor.get_current_editor().get_base_editor()
     if not check("motion = )" in buffer.text, "current failed source"): return
+    if not check(buffer.indent_use_spaces and buffer.indent_size == 2, "Ruby indentation"): return
     buffer.text = original
+    EditorInterface.edit_script(load("res://check_platformer.gd"))
+    await frames()
+    var gd = editor.get_current_editor().get_base_editor()
+    var settings := EditorInterface.get_editor_settings()
+    if not check(gd != buffer and gd.indent_size == settings.get_setting("text_editor/behavior/indent/size")
+            and gd.indent_use_spaces == (settings.get_setting("text_editor/behavior/indent/type") == 1),
+            "GDScript indentation"): return
     editor.save_all_scripts()
+    await frames()
+    if not check(FileAccess.get_file_as_string(ruby.resource_path) == original, "Ruby indentation on save"): return
     await frames()
     EditorInterface.inspect_object(player)
     await frames()

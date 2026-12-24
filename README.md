@@ -71,6 +71,8 @@ The experimental `RubyLanguage.reload_gameplay()` method is for the main thread 
 
 ## Attach a script
 
+The Spinel Build plugin sets two-space indentation for `.rb` tabs in Godot’s script editor. You can leave **Convert Indent on Save** enabled. GDScript keeps your editor settings.
+
 1. Select a Control, Node2D, Area2D or CharacterBody2D without a script, then choose Attach Script and select Ruby.
 2. For CharacterBody2D, load `res://platform_player.rb` and add a collision shape. For Node2D, load `res://player.rb`. For Control, enter `res://main.rb` and click Load. Give the Control a Label child named `Label`.
 3. To create a new script, use a new path such as `res://status.rb` and click Create. Keep the generated class name unique and put your code in `_ready`, `_process(delta)` or `_physics_process(delta)`.
