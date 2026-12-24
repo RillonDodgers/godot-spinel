@@ -6,7 +6,7 @@ import subprocess
 import sys
 from time import perf_counter
 
-from generate import generate, ruby_files, update
+from generate import ScriptGenerator, ruby_files, update
 
 BUILD = Path("build")
 RUNTIME = BUILD / "runtime/lib"
@@ -15,6 +15,152 @@ BRIDGE = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden",
           "-Ibuild/cpp/gdextension", "-Ibuild"]
 TOOLS = ["build.sh", __file__]
 
+class NativeBuild:
+    RUNTIME_ARCHIVE = RUNTIME / "libspinel_rt_pic.a"
+
+    def __init__(self, archive, target, options):
+        self.archive = archive
+        self.target = target
+        self.host = target.with_name("libspinel" + target.suffix)
+        self.editor = "--editor" in options
+        self.exporting = "--export" in options
+        self.watch = "--watch" in options
+        self.mac = sys.platform == "darwin"
+        self.mode = "editor" if self.editor else "optimized"
+        self.last_mode = BUILD / ("export-linked-mode" if self.exporting else "linked-mode")
+        self.game = BUILD / f"game-{self.mode}.o"
+        self.bridge = BUILD / ("ruby-release.o" if self.exporting else "ruby.o")
+        self.scripts = BUILD / "scripts.o"
+        self.runtime = BUILD / "runtime.o"
+        self.collector = BUILD / "module_gc.o"
+
+    def main(self):
+        self.initial = revision()
+        started = perf_counter()
+        try:
+            ScriptGenerator(self.exporting).main()
+            elapsed("Generation", started)
+            self.compile()
+            self.link()
+            if self.watch:
+                print("SPINEL_GAME " + sha256(self.target.read_bytes()).hexdigest())
+            elapsed("Native build total", started)
+        finally:
+            # Cover failed compilations and cached builds as well.
+            self.check_revision()
+
+    def check_revision(self):
+        if self.initial is None or revision() != self.initial:
+            # A later retry must run Spinel again, even if the edit was reverted.
+            (BUILD / "flags").unlink(missing_ok=True)
+            sys.exit(75 if self.watch else "Ruby sources changed during build. Retry.")
+
+    def compile(self):
+        pending = [unit for unit in self.native_units() if unit.needs_build]
+        if not pending:
+            self.compile_gameplay()
+            return
+
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=len(pending)) as pool:
+            jobs = [pool.submit(unit.compile) for unit in pending]
+            self.compile_gameplay()
+            for job in jobs:
+                job.result()
+
+    def native_units(self):
+        defines = ["-DSPINEL_STANDALONE"] if self.exporting else ["-DDEBUG_ENABLED", "-DDEBUG_METHODS_ENABLED"]
+        return [
+            CompileUnit(
+                self.collector, "src/module_gc.c",
+                ["cc", "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
+                 "-Ibuild/runtime/lib/regexp", "-Ibuild/runtime/lib/regexp/shim"],
+                RUNTIME / "sp_gc.c", self.RUNTIME_ARCHIVE
+            ),
+            CompileUnit(
+                self.bridge, "src/ruby.cpp", ["c++", *BRIDGE, *defines],
+                "src/scripts.h", "build/bindings.inc", "build/export_rules.inc", self.archive
+            ),
+            CompileUnit(
+                self.scripts, "src/module.cpp",
+                ["c++", "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
+                "build/scripts.inc", "src/scripts.h"
+            ),
+        ]
+
+    def compile_gameplay(self):
+        flags = ["cc", "-fPIC", *spinel(), "-Ibuild", "-Ibuild/runtime/lib",
+                 "-Ibuild/runtime/lib/regexp", "-Wno-comment", "-Wno-unused-value"]
+        deps = ["build/cflags", self.RUNTIME_ARCHIVE]
+        CompileUnit(self.runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", *deps).compile()
+        flags.append("-O0" if self.editor else "-O2")
+        if self.mac:
+            flags.append("-Wno-parentheses-equality")
+        if self.editor and self.mac:
+            # Apple Clang can reuse the large Spinel kernel header on every edit.
+            pch = BUILD / "game.pch"
+            flags.append("-DSPINEL_EXT_KERNEL=1")
+            CompileUnit(pch, RUNTIME / "spinel_rt.h", [*flags, "-x", "c-header"], *deps).compile()
+            flags.extend(["-include-pch", str(pch)])
+            deps.append(pch)
+        CompileUnit(self.game, "build/game.c", flags, *deps).compile()
+
+    @property
+    def game_objects(self):
+        return [self.scripts, self.runtime, self.collector, self.game, self.RUNTIME_ARCHIVE]
+
+    @property
+    def linker(self):
+        return ["c++", "-dynamiclib"] if self.mac else ["c++", "-shared", "-Wl,-z,defs"]
+
+    def link(self):
+        rebuild_host = stale(self.host, self.bridge, self.archive)
+        if self.watch:
+            self.check_revision()
+            if rebuild_host:
+                sys.exit("Spinel bridge changed. Rebuild and restart Godot.")
+        if not rebuild_host and not self.needs_game_link():
+            return
+
+        started = perf_counter()
+        # Stage both links before touching either installed library.
+        dependency = self.link_host() if rebuild_host else self.host
+        library = self.link_game(dependency)
+        if self.watch and self.mac:
+            warm_library(library, self.host)
+        self.check_revision()
+        if rebuild_host:
+            os.replace(dependency, self.host)
+        os.replace(library, self.target)
+        self.last_mode.write_text(self.mode)
+        elapsed("Link", started)
+
+    def needs_game_link(self):
+        # Each watch request needs a distinct inode even for identical generated C.
+        if self.watch or stale(self.target, *self.game_objects, self.host, "src/game.map"):
+            return True
+        return not self.last_mode.exists() or self.last_mode.read_text() != self.mode
+
+    def link_host(self):
+        library = BUILD / self.host.name
+        if self.mac:
+            flags = ["-install_name", "@loader_path/" + self.host.name]
+        else:
+            flags = ["-Wl,-soname," + self.host.name, "-ldl"]
+        subprocess.run([*self.linker, self.bridge, self.archive, *flags, "-o", library], check=True)
+        return library
+
+    def link_game(self, dependency):
+        library = BUILD / self.target.name
+        # Keep each Spinel kernel and its GC globals private to its own module.
+        if self.mac:
+            flags = ["-Wl,-dead_strip", "-Wl,-exported_symbol,_spinel_game"]
+        else:
+            flags = ["-Wl,--version-script=src/game.map", "-Wl,-rpath,$ORIGIN"]
+        if self.exporting:
+            flags.extend(["-install_name", "@loader_path/" + self.target.name])
+        subprocess.run([*self.linker, *self.game_objects, dependency, *flags, "-lm", "-o", library], check=True)
+        return library
 
 def stale(output, *inputs):
     if not output.exists():
@@ -28,15 +174,25 @@ def elapsed(label, started):
         print(f"{label:<20} {(perf_counter() - started) * 1000:7.1f} ms", flush=True)
 
 
-def compile_unit(output, source, args, *dependencies):
-    if not stale(output, source, *dependencies, *TOOLS):
-        return
-    started = perf_counter()
-    temp = output.with_suffix(output.suffix + ".tmp")
-    subprocess.run([*args, "-c", source, "-o", temp], check=True)
-    temp.replace(output)
-    elapsed(output.name, started)
+class CompileUnit:
+    def __init__(self, output, source, args, *dependencies):
+        self.output = output
+        self.source = source
+        self.args = args
+        self.dependencies = dependencies
 
+    @property
+    def needs_build(self):
+        return stale(self.output, self.source, *self.dependencies, *TOOLS)
+
+    def compile(self):
+        if not self.needs_build:
+            return
+        started = perf_counter()
+        temp = self.output.with_suffix(self.output.suffix + ".tmp")
+        subprocess.run([*self.args, "-c", self.source, "-o", temp], check=True)
+        temp.replace(self.output)
+        elapsed(self.output.name, started)
 
 def spinel():
     flags = BUILD / "flags"
@@ -68,14 +224,6 @@ def revision():
     except FileNotFoundError:
         return None
 
-
-def check_revision(initial):
-    if initial is None or revision() != initial:
-        # A later retry must run Spinel again, even if the edit was reverted.
-        (BUILD / "flags").unlink(missing_ok=True)
-        sys.exit(75 if "--watch" in sys.argv else "Ruby sources changed during build. Retry.")
-
-
 def warm_library(library, host):
     # First dlopen of a fresh inode costs ~100 ms on Apple Silicon. Pay it in
     # this short-lived build process before publication. No game_init here.
@@ -87,109 +235,8 @@ def warm_library(library, host):
         (candidate.parent / host.name).symlink_to(host.resolve())
         ctypes.CDLL(str(candidate.resolve()))
 
-
-def build(archive, target, initial):
-    started = perf_counter()
-    exporting = "--export" in sys.argv
-    generate(exporting)
-    elapsed("Generation", started)
-    editor = "--editor" in sys.argv
-    mode = "editor" if editor else "optimized"
-    game = BUILD / f"game-{mode}.o"
-    bridge = BUILD / ("ruby-release.o" if exporting else "ruby.o")
-    defines = ["-DSPINEL_STANDALONE"] if exporting else ["-DDEBUG_ENABLED", "-DDEBUG_METHODS_ENABLED"]
-    scripts = BUILD / "scripts.o"
-    runtime = BUILD / "runtime.o"
-    collector = BUILD / "module_gc.o"
-    host = target.with_name("libspinel" + target.suffix)
-    rt = RUNTIME / "libspinel_rt_pic.a"
-
-    # Compiling script metadata no longer pulls in any Godot headers.
-    native = [
-        (collector, "src/module_gc.c", ["cc", "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
-                                        "-Ibuild/runtime/lib/regexp", "-Ibuild/runtime/lib/regexp/shim"],
-         RUNTIME / "sp_gc.c", rt),
-        (bridge, "src/ruby.cpp", ["c++", *BRIDGE, *defines], "src/scripts.h",
-         "build/bindings.inc", "build/export_rules.inc", archive),
-        (scripts, "src/module.cpp", ["c++", "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
-         "build/scripts.inc", "src/scripts.h"),
-    ]
-
-    def gameplay():
-        flags = ["cc", "-fPIC", *spinel(), "-Ibuild", "-Ibuild/runtime/lib",
-                 "-Ibuild/runtime/lib/regexp", "-Wno-comment", "-Wno-unused-value"]
-        compile_unit(runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", "build/cflags", rt)
-        flags.append("-O0" if editor else "-O2")
-        deps = ["build/cflags", rt]
-        if sys.platform == "darwin":
-            flags.append("-Wno-parentheses-equality")
-        if editor and sys.platform == "darwin":
-            # Apple Clang can reuse the large Spinel kernel header on every edit.
-            pch = BUILD / "game.pch"
-            flags.append("-DSPINEL_EXT_KERNEL=1")
-            compile_unit(pch, RUNTIME / "spinel_rt.h", [*flags, "-x", "c-header"], *deps)
-            flags.extend(["-include-pch", str(pch)])
-            deps.append(pch)
-        compile_unit(game, "build/game.c", flags, *deps)
-
-    pending = [unit for unit in native if stale(unit[0], unit[1], *unit[3:], *TOOLS)]
-    if pending:
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=len(pending)) as pool:
-            jobs = [pool.submit(compile_unit, *unit) for unit in pending]
-            gameplay()
-            for job in jobs:
-                job.result()
-    else:
-        gameplay()
-
-    last = BUILD / ("export-linked-mode" if exporting else "linked-mode")
-    mac = sys.platform == "darwin"
-    link = ["c++", "-dynamiclib"] if mac else ["c++", "-shared", "-Wl,-z,defs"]
-    host_flags = ["-install_name", "@loader_path/" + host.name] if mac else ["-Wl,-soname," + host.name, "-ldl"]
-    # Keep each Spinel kernel and its GC globals private to its own module.
-    game_flags = (["-Wl,-dead_strip", "-Wl,-exported_symbol,_spinel_game"] if mac else
-                  ["-Wl,--version-script=src/game.map", "-Wl,-rpath,$ORIGIN"])
-    if exporting:
-        # A fixed install name is only appropriate for non-replaceable gameplay.
-        game_flags.extend(["-install_name", "@loader_path/" + target.name])
-    rebuild_host = stale(host, bridge, archive)
-    # Each watch request needs a distinct inode even for identical generated C.
-    watch = "--watch" in sys.argv
-    if watch:
-        check_revision(initial)
-        if rebuild_host:
-            sys.exit("Spinel bridge changed. Rebuild and restart Godot.")
-    if (watch or rebuild_host or stale(target, scripts, runtime, collector, game, rt, host, "src/game.map")
-            or not last.exists() or last.read_text() != mode):
-        start_link = perf_counter()
-        # Stage both links before touching either installed library.
-        dependency = host
-        if rebuild_host:
-            dependency = BUILD / host.name
-            subprocess.run([*link, bridge, archive, *host_flags, "-o", dependency], check=True)
-        library = BUILD / target.name
-        subprocess.run([*link, scripts, runtime, collector, game, rt, dependency, *game_flags, "-lm", "-o", library], check=True)
-        if watch and mac:
-            warm_library(library, host)
-        check_revision(initial)
-        if rebuild_host:
-            os.replace(dependency, host)
-        os.replace(library, target)
-        last.write_text(mode)
-        elapsed("Link", start_link)
-    if watch:
-        print("SPINEL_GAME " + sha256(target.read_bytes()).hexdigest())
-    elapsed("Native build total", started)
-
-
 if __name__ == "__main__":
     try:
-        initial = revision()
-        try:
-            build(Path(sys.argv[1]), Path(sys.argv[2]), initial)
-        finally:
-            # Cover failed compilations and cached builds as well.
-            check_revision(initial)
+        NativeBuild(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]).main()
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

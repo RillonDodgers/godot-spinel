@@ -8,6 +8,70 @@ from time import perf_counter
 
 from check_iteration import build, copy_project
 
+class MacExportCheck:
+    def __init__(self, root, destination):
+        self.root = root
+        self.destination = destination
+        self.project = copy_project(root)
+        self.addon = self.project / "addons/godot_spinel"
+        self.app = root / "Release.app"
+        self.args = ("--export-release", "macOS", self.app)
+        self.coin = self.project / "coin.rb"
+
+    def main(self):
+        self.build_editor_library()
+        self.check_editor_export()
+        self.check_cli_export()
+        self.check_failed_export()
+        self.check_recovery()
+        self.check_relocated_app()
+
+    def build_editor_library(self):
+        if (self.addon / ".export").exists():
+            shutil.rmtree(self.addon / ".export")
+        build(self.root, "Start from an editor build")
+        self.dev = (self.addon / "libgame.dylib").read_bytes()
+
+    def check_editor_export(self):
+        config = self.addon / "plugin.cfg"
+        original = config.read_text()
+        shutil.copyfile("tests/standalone/editor.gd", self.addon / "editor.gd")
+        config.write_text(original.replace("plugin.gd", "editor.gd"))
+        godot(self.project, "--editor", "--fixed-fps", "60", "--quit-after", "1800")
+        config.write_text(original)
+        (self.addon / "editor.gd").unlink()
+        editor = (self.root / "Editor.app").rename(self.destination / "Editor.app")
+        inspect(editor)
+        launch(editor)
+
+    def check_cli_export(self):
+        instrument(self.project)
+        self.changed = self.coin.read_text().replace(", coin_value)", ", coin_value * 3)")
+        self.coin.write_text(self.changed)
+        godot(self.project, *self.args)
+        assert (self.root / "build/export-linked-mode").read_text() == "optimized"
+        assert (self.addon / "libgame.dylib").read_bytes() == self.dev
+        inspect(self.app)
+        self.previous = fingerprint(self.app)
+
+    def check_failed_export(self):
+        self.coin.write_text(self.changed + "\ndef broken(\n")
+        godot(self.project, *self.args, failure=True)
+        assert fingerprint(self.app) == self.previous
+        launch(self.app, True)
+
+    def check_recovery(self):
+        # Recovery must actually compile a new module.
+        self.coin.write_text(self.changed.replace("coin_value * 3", "coin_value + 14"))
+        godot(self.project, *self.args)
+        game = Path("Contents/Frameworks/libgame.dylib")
+        assert sha256((self.app / game).read_bytes()).digest() != self.previous[game]
+
+    def check_relocated_app(self):
+        moved = self.app.rename(self.destination / "Moved Platformer.app")
+        self.project.rename(self.root / "offline")
+        inspect(moved)
+        launch(moved, True)
 
 def godot(project, *args, failure=False):
     start = perf_counter()
@@ -77,51 +141,6 @@ def instrument(project):
 def fingerprint(app):
     return {p.relative_to(app): sha256(p.read_bytes()).digest() for p in app.rglob("*") if p.is_file()}
 
-
-def check(root, destination):
-    project = copy_project(root)
-    addon = project / "addons/godot_spinel"
-    if (addon / ".export").exists():
-        shutil.rmtree(addon / ".export")
-    build(root, "Start from an editor build")
-    dev = (addon / "libgame.dylib").read_bytes()
-    config = addon / "plugin.cfg"
-    original = config.read_text()
-    shutil.copyfile("tests/standalone/editor.gd", addon / "editor.gd")
-    config.write_text(original.replace("plugin.gd", "editor.gd"))
-    godot(project, "--editor", "--fixed-fps", "60", "--quit-after", "1800")
-    config.write_text(original)
-    (addon / "editor.gd").unlink()
-    editor = (root / "Editor.app").rename(destination / "Editor.app")
-    inspect(editor)
-    launch(editor)
-
-    instrument(project)
-    coin = project / "coin.rb"
-    changed = coin.read_text().replace(", coin_value)", ", coin_value * 3)")
-    coin.write_text(changed)
-    app = root / "Release.app"
-    args = ("--export-release", "macOS", app)
-    godot(project, *args)
-    assert (root / "build/export-linked-mode").read_text() == "optimized"
-    assert (addon / "libgame.dylib").read_bytes() == dev
-    inspect(app)
-    previous = fingerprint(app)
-    coin.write_text(changed + "\ndef broken(\n")
-    godot(project, *args, failure=True)
-    assert fingerprint(app) == previous
-    launch(app, True)
-    # Recovery must actually compile a new module, not reuse the previous one.
-    coin.write_text(changed.replace("coin_value * 3", "coin_value + 14"))
-    godot(project, *args)
-    game = Path("Contents/Frameworks/libgame.dylib")
-    assert sha256((app / game).read_bytes()).digest() != previous[game]
-    moved = app.rename(destination / "Moved Platformer.app")
-    project.rename(root / "offline")
-    inspect(moved)
-    launch(moved, True)
-
-
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as destination:
-        check(Path(source), Path(destination))
+        MacExportCheck(Path(source), Path(destination)).main()

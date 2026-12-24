@@ -27,45 +27,54 @@ def copy_project(root):
         (cache / name).symlink_to((Path("build") / name).resolve(strict=True))
     return project
 
+class IterationCheck:
+    def __init__(self, root):
+        self.root = root
+        self.project = copy_project(root)
+        self.cache = root / "build"
+        self.addon = self.project / "addons/godot_spinel"
 
-def check(root):
-    project = copy_project(root)
-    cache = root / "build"
-    addon = project / "addons/godot_spinel"
-    shutil.copyfile("tests/exports/live.gd", addon / "live.gd")
-    config = addon / "plugin.cfg"
-    config.write_text(config.read_text().replace("plugin.gd", "live.gd"))
-    build(root, "Initial")
-    library = next(addon.glob("libgame.*"))
-    host = library.with_name("libspinel" + library.suffix)
+    def main(self):
+        self.install_plugin()
+        self.check_unchanged_build()
+        self.check_edit("Gameplay", "platform_player.rb", "* speed", "* speed * 0.5")
+        self.check_edit("Helper", "lib/movement.rb", "120.0", "130.0")
+        self.check_edit("Export", "platform_player.rb", "360.0", "380.0", metadata_changed=True)
+        run(self.project, "--editor")
+        run(self.project, "--script", "check_platformer.gd")
 
-    def stamps():
-        return {p.name: p.stat().st_mtime_ns for p in [host, library, *cache.glob("*.o")]}
-    initial = stamps()
-    build(root, "Unchanged")
-    assert stamps() == initial
-    for label, filename, old, new in [
-        ("Gameplay", "platform_player.rb", "* speed", "* speed * 0.5"),
-        ("Helper", "lib/movement.rb", "120.0", "130.0"),
-        ("Export", "platform_player.rb", "360.0", "380.0"),
-    ]:
-        path = project / filename
+    def install_plugin(self):
+        shutil.copyfile("tests/exports/live.gd", self.addon / "live.gd")
+        config = self.addon / "plugin.cfg"
+        config.write_text(config.read_text().replace("plugin.gd", "live.gd"))
+
+    def check_unchanged_build(self):
+        build(self.root, "Initial")
+        self.library = next(self.addon.glob("libgame.*"))
+        self.host = self.library.with_name("libspinel" + self.library.suffix)
+        self.initial = self.stamps()
+        build(self.root, "Unchanged")
+        assert self.stamps() == self.initial
+
+    def stamps(self):
+        files = [self.host, self.library, *self.cache.glob("*.o")]
+        return {path.name: path.stat().st_mtime_ns for path in files}
+
+    def check_edit(self, label, filename, old, new, metadata_changed=False):
+        path = self.project / filename
         original = path.read_text()
         assert old in original
         path.write_text(original.replace(old, new))
-        before = stamps()
-        build(root, label)
-        after = stamps()
-        for name in (host.name, "ruby.o", "runtime.o"):
-            assert initial[name] == after[name], name
-        assert after[library.name] != before[library.name]
-        assert (after["scripts.o"] != before["scripts.o"]) == (label == "Export")
+        before = self.stamps()
+        build(self.root, label)
+        after = self.stamps()
+        for name in (self.host.name, "ruby.o", "runtime.o"):
+            assert self.initial[name] == after[name], name
+        assert after[self.library.name] != before[self.library.name]
+        assert (after["scripts.o"] != before["scripts.o"]) == metadata_changed
         path.write_text(original)
-        subprocess.run(["./build.sh", "--editor"], cwd=root, check=True)
-    run(project, "--editor")
-    run(project, "--script", "check_platformer.gd")
-
+        subprocess.run(["./build.sh", "--editor"], cwd=self.root, check=True)
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        check(Path(temp))
+        IterationCheck(Path(temp)).main()

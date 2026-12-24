@@ -18,7 +18,7 @@ def generate(methods, properties, singletons=()):
     types = {k: v for k, v in bindings.TYPES.items() if not v.fields or k == "Vector2"}
     api = dict(classes=classes, builtin_classes=[vector], singletons=singletons)
     with patch.multiple(bindings, TARGETS=("Node2D",), BASES=("Control",), TYPES=types):
-        bindings.generate(api, files.__setitem__)
+        bindings.BindingGenerator(api).main(files.__setitem__)
     return files["build/bindings.rb"], files["build/bindings.inc"], files["build/bindings-skipped.txt"]
 
 

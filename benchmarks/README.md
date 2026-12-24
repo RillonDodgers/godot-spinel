@@ -8,13 +8,13 @@ Use the [first build and arm64 export prerequisites](../README.md) and run from 
 python3 -B benchmarks/run.py
 ```
 
-For the full 8.5 comparison, add the .NET kit and use this command. It needs the 8.4 commit in local Git history. Omit `cs` to run without .NET. Keep the Mac idle during measurement.
+To profile Ruby and run the soak tests, add the .NET kit and use this command. Omit `cs` to run without .NET. Keep the Mac idle during measurement.
 
 ```sh
-python3 -B benchmarks/run.py --languages rb84 rb gd cs --name final --profile --soak
+python3 -B benchmarks/run.py --languages rb gd cs --name final --profile --soak
 ```
 
-The runner builds disposable copies and exports standalone release apps. Only build caches are shared. `rb84` reads the original bridge from `16fe44e:src/ruby.cpp`, the sole production source changed in 8.5. Both Ruby variants use the same current fixtures and toolchain. To compare later changes across other production files, run the same suite in both checkouts. Use `--runs N` for a different process count. The order rotates each round. The console shows medians and ranges in microseconds.
+The runner builds disposable copies and exports standalone release apps. Only build caches are shared. To compare revisions, run the same suite in each checkout. The historical 8.4 measurements below used the bridge from `16fe44e` with the 8.5 fixtures and toolchain. Use `--runs N` for a different process count. The order rotates each round. The console shows medians and ranges in microseconds.
 
 Ignored `build/bench/<name>.json` contains machine and tool versions, raw samples including warm-up, operation counts per sample, verified states, percentiles, elapsed microseconds, units per second, GC and RSS. The optional macOS `sample` profile of a separate Ruby run goes to `<name>.sample`. Each optional `<name>-<language>-soak.json` holds a separate process running 20 consecutive platformer worlds with the same checks on each. Treat a failed command as incomplete even if earlier samples were saved.
 
