@@ -1,0 +1,426 @@
+#include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/label.hpp>
+#include <godot_cpp/classes/resource_format_loader.hpp>
+#include <godot_cpp/classes/resource_format_saver.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/resource_saver.hpp>
+#include <godot_cpp/classes/script_extension.hpp>
+#include <godot_cpp/classes/script_language_extension.hpp>
+#include <godot_cpp/core/gdextension_interface_loader.hpp>
+#include <godot_cpp/godot.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+using namespace godot;
+
+#include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/window.hpp>
+#include <godot_cpp/classes/packed_scene.hpp>
+
+
+extern "C" void game_init();
+extern "C" int run_ruby(int index, int64_t id, int event, double delta);
+static thread_local Object *current;
+static CharString result_text;
+
+static const char *as_utf8(const String &s) {
+    result_text = s.utf8();
+    return result_text.get_data();
+}
+
+static Node *lookup(const char *path) {
+    auto *tree = Object::cast_to<SceneTree>(current);
+    Node *root = tree ? tree->get_root() : Object::cast_to<Node>(current);
+    return root ? root->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
+}
+
+extern "C" void gs_set_text(const char *path, const char *value) {
+    Label *label = Object::cast_to<Label>(lookup(path));
+    ERR_FAIL_NULL_MSG(label, "Ruby expected a Label at " + String::utf8(path));
+    label->set_text(String::utf8(value));
+}
+extern "C" const char *gs_get_text(const char *path) {
+    auto *label = Object::cast_to<Label>(lookup(path));
+    return label ? as_utf8(label->get_text()) : "";
+}
+extern "C" const char *gs_script_path(const char *path) {
+    Node *node = lookup(path);
+    ERR_FAIL_NULL_V(node, "");
+    Ref<Script> script = node->get_script();
+    return script.is_valid() ? as_utf8(script->get_path()) : "";
+}
+extern "C" const char *gs_node_class(const char *path) {
+    Node *node = lookup(path);
+    return node ? as_utf8(node->get_class()) : "";
+}
+extern "C" void gs_set_process(const char *path, int enabled) {
+    Node *node = lookup(path);
+    ERR_FAIL_NULL(node);
+    node->set_process(enabled != 0);
+}
+extern "C" void gs_set_script(const char *path, const char *resource) {
+    Node *node = lookup(path);
+    ERR_FAIL_NULL(node);
+    if (!*resource) {
+        node->set_script(Variant());
+        return;
+    }
+    Ref<Script> script = ResourceLoader::get_singleton()->load(String::utf8(resource));
+    ERR_FAIL_COND(script.is_null());
+    node->set_script(script);
+    node->set_process(node->has_method("_process"));
+}
+extern "C" int gs_add_scene(const char *path, const char *name) {
+    auto *tree = Object::cast_to<SceneTree>(current);
+    ERR_FAIL_NULL_V(tree, 0);
+    Ref<PackedScene> scene = ResourceLoader::get_singleton()->load(String::utf8(path));
+    if (scene.is_null()) return 0;
+    Node *node = scene->instantiate();
+    ERR_FAIL_NULL_V(node, 0);
+    node->set_name(String::utf8(name));
+    tree->get_root()->add_child(node);
+    return 1;
+}
+extern "C" void gs_quit(int code) {
+    auto *tree = Object::cast_to<SceneTree>(current);
+    ERR_FAIL_NULL(tree);
+    tree->quit(code);
+}
+
+struct ScriptInfo {
+    const char *path;
+    const char *base;
+    const char *start;
+    bool has_start;
+    bool processes;
+
+    int arity(const StringName &method) const {
+        if (has_start && method == StringName(start)) return 0;
+        if (processes && method == StringName("_process")) return 1;
+        return -1;
+    }
+};
+#include "scripts.inc"
+static const ScriptInfo *find_script(const String &path) {
+    for (const auto &script : scripts)
+        if (path == script.path) return &script;
+    return nullptr;
+}
+static ScriptLanguage *language;
+static PackedStringArray extensions() {
+    PackedStringArray result;
+    result.append("rb");
+    return result;
+}
+
+class RubyScript : public ScriptExtension {
+    GDCLASS(RubyScript, ScriptExtension)
+    String source;
+protected:
+    static void _bind_methods() {}
+public:
+    bool _can_instantiate() const override { return !Engine::get_singleton()->is_editor_hint(); }
+    StringName _get_instance_base_type() const override {
+        if (const auto *info = find_script(get_path())) return info->base;
+        return source.contains("Godot::SceneTree") ? "SceneTree" : "Control";
+    }
+    ScriptLanguage *_get_language() const override { return language; }
+    void *_instance_create(Object *obj) const override;
+    void *_placeholder_instance_create(Object *obj) const override {
+        return gdextension_interface::placeholder_script_instance_create(language->_owner, _owner, obj->_owner);
+    }
+    bool _instance_has(Object *obj) const override {
+        return obj && Object::cast_to<RubyScript>((Object *)obj->get_script()) == this;
+    }
+    bool _has_source_code() const override { return true; }
+    String _get_source_code() const override { return source; }
+    void _set_source_code(const String &code) override { source = code; }
+    bool _is_valid() const override { return true; }
+    bool _has_method(const StringName &name) const override {
+        const auto *info = find_script(get_path());
+        return info && info->arity(name) >= 0;
+    }
+    Error _reload(bool) override { return OK; }
+    Variant _get_rpc_config() const override { return Dictionary(); }
+    bool _editor_can_reload_from_file() override { return {}; }
+    void _placeholder_erased(void *) override { }
+    Ref<Script> _get_base_script() const override { return {}; }
+    StringName _get_global_name() const override { return {}; }
+    bool _inherits_script(const Ref<Script> &p_script) const override { return {}; }
+    StringName _get_doc_class_name() const override { return {}; }
+    TypedArray<Dictionary> _get_documentation() const override { return {}; }
+    String _get_class_icon_path() const override { return {}; }
+    bool _has_static_method(const StringName &p_method) const override { return {}; }
+    Variant _get_script_method_argument_count(const StringName &method) const override {
+        const auto *info = find_script(get_path());
+        int count = info ? info->arity(method) : -1;
+        return count < 0 ? Variant() : Variant(count);
+    }
+    Dictionary _get_method_info(const StringName &p_method) const override { return {}; }
+    bool _is_tool() const override { return {}; }
+    bool _is_abstract() const override { return {}; }
+    bool _has_script_signal(const StringName &p_signal) const override { return {}; }
+    TypedArray<Dictionary> _get_script_signal_list() const override { return {}; }
+    bool _has_property_default_value(const StringName &p_property) const override { return {}; }
+    Variant _get_property_default_value(const StringName &p_property) const override { return {}; }
+    void _update_exports() override { }
+    TypedArray<Dictionary> _get_script_method_list() const override { return {}; }
+    TypedArray<Dictionary> _get_script_property_list() const override { return {}; }
+    int32_t _get_member_line(const StringName &p_member) const override { return {}; }
+    Dictionary _get_constants() const override { return {}; }
+    TypedArray<StringName> _get_members() const override { return {}; }
+    bool _is_placeholder_fallback_enabled() const override { return {}; }
+};
+
+class RubyLanguage : public ScriptLanguageExtension {
+    GDCLASS(RubyLanguage, ScriptLanguageExtension)
+protected:
+    static void _bind_methods() {}
+public:
+    String _get_name() const override { return "Ruby"; }
+    String _get_type() const override { return "RubyScript"; }
+    String _get_extension() const override { return "rb"; }
+    PackedStringArray _get_recognized_extensions() const override { return extensions(); }
+    mutable Ref<RubyScript> pending;
+    Object *_create_script() const override { pending.instantiate(); return pending.ptr(); }
+    Ref<Script> _make_template(const String &, const String &name, const String &) const override {
+        Ref<RubyScript> script;
+        script.instantiate();
+        String klass = name.to_pascal_case();
+        if (klass.is_empty()) klass = "Main";
+        script->_set_source_code("class " + klass + " < Godot::Control\n  def _ready\n  end\nend\n");
+        return script;
+    }
+    PackedStringArray _get_comment_delimiters() const override {
+        PackedStringArray result;
+        result.append("#");
+        return result;
+    }
+    PackedStringArray _get_string_delimiters() const override {
+        PackedStringArray result;
+        result.append("\" \"");
+        result.append("' '");
+        return result;
+    }
+    Dictionary _validate(const String &, const String &, bool, bool, bool, bool) const override {
+        Dictionary result;
+        result["valid"] = true; // Spinel performs syntax checks at build time.
+        return result;
+    }
+    String _auto_indent_code(const String &code, int32_t, int32_t) const override { return code; }
+    int32_t _find_function(const String &, const String &) const override { return -1; }
+    Error _open_in_external_editor(const Ref<Script> &, int32_t, int32_t) override { return ERR_UNAVAILABLE; }
+    void _init() override { }
+    void _finish() override { pending.unref(); }
+    PackedStringArray _get_reserved_words() const override { return {}; }
+    bool _is_control_flow_keyword(const String &p_keyword) const override { return {}; }
+    PackedStringArray _get_doc_comment_delimiters() const override { return {}; }
+    TypedArray<Dictionary> _get_built_in_templates(const StringName &p_object) const override { return {}; }
+    bool _is_using_templates() override { return {}; }
+    String _validate_path(const String &p_path) const override { return {}; }
+    bool _has_named_classes() const override { return {}; }
+    bool _supports_builtin_mode() const override { return {}; }
+    bool _supports_documentation() const override { return {}; }
+    bool _can_inherit_from_file() const override { return {}; }
+    String _make_function(const String &p_class_name, const String &p_function_name, const PackedStringArray &p_function_args) const override { return {}; }
+    bool _can_make_function() const override { return {}; }
+    bool _overrides_external_editor() override { return {}; }
+    ScriptLanguage::ScriptNameCasing _preferred_file_name_casing() const override { return {}; }
+    Dictionary _complete_code(const String &p_code, const String &p_path, Object *) const override { return {}; }
+    Dictionary _lookup_code(const String &p_code, const String &p_symbol, const String &p_path, Object *) const override { return {}; }
+    void _add_global_constant(const StringName &p_name, const Variant &p_value) override { }
+    void _add_named_global_constant(const StringName &p_name, const Variant &p_value) override { }
+    void _remove_named_global_constant(const StringName &p_name) override { }
+    void _thread_enter() override { }
+    void _thread_exit() override { }
+    String _debug_get_error() const override { return {}; }
+    int32_t _debug_get_stack_level_count() const override { return {}; }
+    int32_t _debug_get_stack_level_line(int32_t) const override { return {}; }
+    String _debug_get_stack_level_function(int32_t) const override { return {}; }
+    String _debug_get_stack_level_source(int32_t) const override { return {}; }
+    Dictionary _debug_get_stack_level_locals(int32_t, int32_t, int32_t) override { return {}; }
+    Dictionary _debug_get_stack_level_members(int32_t, int32_t, int32_t) override { return {}; }
+    void *_debug_get_stack_level_instance(int32_t) override { return {}; }
+    Dictionary _debug_get_globals(int32_t, int32_t) override { return {}; }
+    String _debug_parse_stack_level_expression(int32_t, const String &p_expression, int32_t, int32_t) override { return {}; }
+    TypedArray<Dictionary> _debug_get_current_stack_info() override { return {}; }
+    void _reload_all_scripts() override { }
+    void _reload_scripts(const Array &p_scripts, bool) override { }
+    void _reload_tool_script(const Ref<Script> &p_script, bool) override { }
+    TypedArray<Dictionary> _get_public_functions() const override { return {}; }
+    Dictionary _get_public_constants() const override { return {}; }
+    TypedArray<Dictionary> _get_public_annotations() const override { return {}; }
+    void _profiling_start() override { }
+    void _profiling_stop() override { }
+    void _profiling_set_save_native_calls(bool) override { }
+    void _frame() override { }
+    bool _handles_global_class_type(const String &p_type) const override { return {}; }
+    Dictionary _get_global_class_name(const String &p_path) const override { return {}; }
+};
+
+class RubyLoader : public ResourceFormatLoader {
+    GDCLASS(RubyLoader, ResourceFormatLoader)
+protected:
+    static void _bind_methods() {}
+public:
+    PackedStringArray _get_recognized_extensions() const override { return extensions(); }
+    bool _handles_type(const StringName &type) const override {
+        return type == StringName("RubyScript") || type == StringName("Script");
+    }
+    String _get_resource_type(const String &path) const override {
+        return path.get_extension() == "rb" ? "RubyScript" : "";
+    }
+    Variant _load(const String &path, const String &, bool, int32_t) const override {
+        auto file = FileAccess::open(path, FileAccess::READ);
+        if (file.is_null()) return FileAccess::get_open_error();
+        Ref<RubyScript> script;
+        script.instantiate();
+        script->_set_source_code(file->get_as_text());
+        return script;
+    }
+};
+
+class RubySaver : public ResourceFormatSaver {
+    GDCLASS(RubySaver, ResourceFormatSaver)
+protected:
+    static void _bind_methods() {}
+public:
+    bool _recognize(const Ref<Resource> &resource) const override {
+        return Object::cast_to<RubyScript>(resource.ptr()) != nullptr;
+    }
+    PackedStringArray _get_recognized_extensions(const Ref<Resource> &) const override { return extensions(); }
+    Error _save(const Ref<Resource> &resource, const String &path, uint32_t) override {
+        Ref<RubyScript> script = resource;
+        if (script.is_null()) return ERR_INVALID_PARAMETER;
+        auto file = FileAccess::open(path, FileAccess::WRITE);
+        if (file.is_null()) return FileAccess::get_open_error();
+        file->store_string(script->_get_source_code());
+        file->flush();
+        return file->get_error();
+    }
+};
+
+// Numeric events match the dispatch cases generated in generate.py.
+enum Event { ATTACH, DETACH, START, PROCESS };
+struct Instance {
+    Object *owner;
+    Ref<RubyScript> script;
+    const ScriptInfo *info;
+    int64_t id;
+
+    bool send(Event event, double delta = 0) {
+        Object *previous = current;
+        current = owner;
+        bool ok = run_ruby(int(info - scripts), id, event, delta);
+        current = previous;
+        return ok;
+    }
+};
+static int arity(void *data, const void *name) {
+    return static_cast<Instance *>(data)->info->arity(*static_cast<const StringName *>(name));
+}
+static void invoke(void *data, const void *name, const void *const *args, GDExtensionInt argc,
+                   void *result, GDExtensionCallError *error) {
+    auto &output = *static_cast<Variant *>(result);
+    output = Variant();
+    int count = arity(data, name);
+    if (count < 0) {
+        error->error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
+        return;
+    }
+    if (argc != count) {
+        error->error = argc > count ? GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS : GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS;
+        error->expected = count;
+        return;
+    }
+    error->error = GDEXTENSION_CALL_OK;
+    auto *instance = static_cast<Instance *>(data);
+    double delta = 0;
+    if (count) {
+        const Variant &arg = *static_cast<const Variant *>(args[0]);
+        if (arg.get_type() != Variant::FLOAT && arg.get_type() != Variant::INT) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = 0;
+            error->expected = GDEXTENSION_VARIANT_TYPE_FLOAT;
+            return;
+        }
+        delta = double(arg);
+    }
+    auto *tree = Object::cast_to<SceneTree>(instance->owner);
+    if (!instance->send(count ? PROCESS : START, delta) && tree) tree->quit(1);
+    if (tree && count) output = false;
+}
+
+static GDExtensionScriptInstanceInfo3 callbacks() {
+    GDExtensionScriptInstanceInfo3 info{};
+    info.get_owner_func = [](void *data) -> void * { return static_cast<Instance *>(data)->owner->_owner; };
+    info.get_script_func = [](void *data) -> void * { return static_cast<Instance *>(data)->script->_owner; };
+    info.get_language_func = [](void *) -> void * { return language->_owner; };
+    info.has_method_func = [](void *data, const void *name) -> GDExtensionBool { return arity(data, name) >= 0; };
+    info.get_method_argument_count_func = [](void *data, const void *name, GDExtensionBool *valid) -> GDExtensionInt {
+        int count = arity(data, name);
+        if (valid) *valid = count >= 0;
+        return count < 0 ? 0 : count;
+    };
+    info.call_func = invoke;
+    info.free_func = [](void *data) {
+        auto *instance = static_cast<Instance *>(data);
+        instance->send(DETACH);
+        delete instance;
+    };
+    return info;
+}
+
+void *RubyScript::_instance_create(Object *obj) const {
+    const auto *script = find_script(get_path());
+    ERR_FAIL_NULL_V_MSG(script, nullptr, "Rebuild to compile " + get_path());
+    ERR_FAIL_COND_V(!obj->is_class(script->base), nullptr);
+    static const auto info = callbacks();
+    static int64_t next_id = 0;
+    auto *instance = new Instance{obj, Ref<RubyScript>(const_cast<RubyScript *>(this)), script, ++next_id};
+    if (!instance->send(ATTACH)) {
+        delete instance;
+        return nullptr;
+    }
+    auto *handle = gdextension_interface::script_instance_create3(&info, instance);
+    if (!handle) info.free_func(instance);
+    return handle;
+}
+
+static Ref<RubyLoader> loader;
+static Ref<RubySaver> saver;
+static void start(ModuleInitializationLevel level) {
+    if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
+    GDREGISTER_CLASS(RubyScript);
+    GDREGISTER_CLASS(RubyLanguage);
+    GDREGISTER_CLASS(RubyLoader);
+    GDREGISTER_CLASS(RubySaver);
+    language = memnew(RubyLanguage);
+    ERR_FAIL_COND(Engine::get_singleton()->register_script_language(language) != OK);
+    loader.instantiate();
+    saver.instantiate();
+    ResourceLoader::get_singleton()->add_resource_format_loader(loader);
+    ResourceSaver::get_singleton()->add_resource_format_saver(saver);
+    if (!Engine::get_singleton()->is_editor_hint()) game_init();
+}
+
+static void stop(ModuleInitializationLevel level) {
+    if (level != MODULE_INITIALIZATION_LEVEL_SCENE) return;
+    ResourceSaver::get_singleton()->remove_resource_format_saver(saver);
+    ResourceLoader::get_singleton()->remove_resource_format_loader(loader);
+    result_text = CharString();
+    saver.unref();
+    loader.unref();
+    Engine::get_singleton()->unregister_script_language(language);
+    memdelete(language);
+    language = nullptr;
+}
+
+extern "C" GDExtensionBool GDE_EXPORT spinel_entry(GDExtensionInterfaceGetProcAddress get,
+        GDExtensionClassLibraryPtr library, GDExtensionInitialization *init) {
+    GDExtensionBinding::InitObject binding(get, library, init);
+    binding.register_initializer(start);
+    binding.register_terminator(stop);
+    binding.set_minimum_library_initialization_level(MODULE_INITIALIZATION_LEVEL_SCENE);
+    return binding.init();
+}

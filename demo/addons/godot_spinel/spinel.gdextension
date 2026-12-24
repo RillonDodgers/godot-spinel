@@ -1,0 +1,5 @@
+[configuration]
+entry_symbol = "spinel_entry"
+compatibility_minimum = "4.8"
+[libraries]
+linux.x86_64 = "res://addons/godot_spinel/libgame.so"
