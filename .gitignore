@@ -2,3 +2,4 @@
 /demo/.godot/
 /demo/addons/godot_spinel/*.so
 /demo/addons/godot_spinel/*.dylib
+/demo/addons/godot_spinel/.export/

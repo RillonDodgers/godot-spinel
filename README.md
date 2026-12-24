@@ -21,6 +21,28 @@ mise exec -- godot --editor --path demo
 
 Restart Godot once after updating the native editor bridge. Subsequent gameplay and export edits work in the same editor session.
 
+## Export a standalone Mac game
+
+On Apple Silicon, complete the first build above and install the **Godot 4.8 stable** standard export templates on the development Mac. In Godot use **Editor → Manage Export Templates**. Only `~/Library/Application Support/Godot/export_templates/4.8.stable/macos.zip` is needed for this target. Keep Spinel Build enabled and start the editor from a shell with the same tools on PATH as for Play. Restart the editor after upgrading the plugin and native bridge.
+
+1. Save the scripts and scenes. Open **Project → Export** and select the included **macOS** preset.
+2. Click **Export Project**, choose an `.app` path outside `demo/` and uncheck **Export With Debug** for release. Both settings compile optimized Ruby. The first export also builds the release godot-cpp archive.
+3. Move the entire app anywhere and open it. The player needs no separate Godot, Ruby, Spinel, Python or mise installation.
+
+After the first build, these commands export, verify and open the release app from the repository root.
+
+```sh
+mise exec -- godot --headless --path demo --export-release macOS "$PWD/build/Platformer.app"
+codesign --verify --deep --strict build/Platformer.app
+open build/Platformer.app
+```
+
+Godot runs `./build.sh --export` automatically. It builds a separate release bridge and optimized game under `demo/addons/godot_spinel/.export/`. The GDExtension descriptor places both in `Contents/Frameworks`. The preset exports all resources so scenes spawned by Ruby paths remain available. The PCK contains short markers at the original `.rb` paths. Script attachments, base classes, methods and Inspector defaults use compiled metadata. Ruby source text is unavailable at runtime. Names, literal values and export declarations can still be visible in the binaries.
+
+If compilation fails, look for the first Ruby file and line in **Spinel Build** or the CLI output. Godot 4.8 also reports a missing `Spinel-build-failed.zip` template. This deliberate error stops the exporter before it clears an existing app. Fix the saved source and export again. Other failures during packaging or signing can still leave incomplete output. Use **Export Project** for the full app. A PCK alone cannot run compiled gameplay.
+
+This preset uses local ad-hoc signing via Apple’s `codesign` with library validation disabled for the bundled dylibs. It targets arm64 only. The native deployment target follows the build toolchain. Only local execution on the build Mac has been tested. Developer ID signing, notarization, Gatekeeper handling for downloaded copies and other platforms remain future work.
+
 ## Edit and play
 
 Press **F5**. The plugin runs `./build.sh --editor` before starting the game. While playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
@@ -128,6 +150,8 @@ python3 -B tests/check_exports.py
 python3 -B tests/check_iteration.py
 python3 -B tests/check_reload.py
 python3 -B tests/check_auto_reload.py
+# Apple Silicon with the matching export template and English editor UI
+python3 -B tests/check_macos_export.py
 mise exec -- godot --headless --path demo --script check_exports.rb
 mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
@@ -150,4 +174,4 @@ Run the tests with the demo scenes at their checked-in defaults. The automatic r
 
 ## Prototype limits
 
-Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, standalone game exports and debugging remain open.
+Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, other export targets and debugging remain open.

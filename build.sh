@@ -32,7 +32,14 @@ esac
 # Pin the official bindings to a revision with a Godot 4.8 API.
 revision=7d69bf214ce5f4bd2a75ce9047f606bdd536e679
 cpp=build/cpp
-archive="$cpp/bin/libgodot-cpp.$platform.template_debug.$arch.a"
+configuration=template_debug
+if [[ " $* " == *" --export "* ]]; then
+    [[ "$platform" == macos && $# == 1 ]] || { echo "Use --export alone on macOS arm64" >&2; exit 1; }
+    configuration=template_release
+    library=.export/$library
+    mkdir -p demo/addons/godot_spinel/.export
+fi
+archive="$cpp/bin/libgodot-cpp.$platform.$configuration.$arch.a"
 if [[ ! -d "$cpp" ]]; then
     if command -v gh >/dev/null; then
         gh api "repos/godotengine/godot-cpp/tarball/$revision" >build/cpp.tar.gz
@@ -58,7 +65,7 @@ if [[ "$actual" != "$revision" ]]; then
 fi
 if [[ ! -f "$archive" || src/profile.json -nt "$archive" ]]; then
     (cd "$cpp"; mise x uv@0.14.0 -- uvx --from scons==4.11.1 scons -j8 \
-        arch="$arch" api_version=4.8 build_profile=../../src/profile.json target=template_debug)
+        arch="$arch" api_version=4.8 build_profile=../../src/profile.json target="$configuration")
 fi
 rt="$PWD/build/runtime"
 if [[ ! -f "$rt/lib/libspinel_rt_pic.a" ]]; then

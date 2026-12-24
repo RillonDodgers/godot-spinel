@@ -2,7 +2,24 @@
 
 I want to build Godot 4 games with `.rb` scripts. The experience I'm after is similar to C# in Godot. I want to attach a Ruby file to a node, edit it, press Play, and see the game run. Performance matters enough that I'm happy to compile Ruby to C and then to native code before Play and during export. I don't want to write C glue for each gameplay script.
 
-## Current milestone
+## Completed milestone 8.4 — Standalone macOS exports
+
+The included macOS arm64 preset works from Project → Export and `--export-release macOS`. See README.md for setup and commands. The development Mac now has the official 4.8 stable macOS template installed from the SHA-256-verified standard template archive. Milestone 8.3.3 remains deferred. Live instance migration, other export platforms and comparative benchmarks remain future work.
+
+- The editor plugin registers an EditorExportPlugin. Its synchronous export callback runs `build.sh --export` with the same build lock and source revision checks as Play. The build shares generated inputs and tracks changes when switching modes. It omits the demo's Ruby test entry points, uses optimized game C and a separate `template_release` godot-cpp bridge. Both export libraries live under the ignored addon `.export/` directory, leaving the development pair intact. The release bridge excludes debugger capture and manual and automatic module replacement.
+- In Godot 4.8 the [export callback](https://docs.godotengine.org/en/latest/classes/class_editorexportplugin.html) returns void. Reporting an error alone does not abort. The macOS exporter opens the selected template immediately after export notification and before clearing the destination. On build failure the plugin temporarily selects an impossible template path under the project.godot file, then restores the original option in `_export_end`. This produces a secondary template error and a failing CLI exit. Recheck this ordering on engine upgrades. This protects against compilation failures only.
+- The extension descriptor selects the bridge by editor/template feature and declares libgame as a template dependency. Godot copies and ad-hoc signs both dylibs in Contents/Frameworks. The standalone bridge opens its sibling via `@loader_path/libgame.dylib`. The game links back to `@loader_path/libspinel.dylib`. Keep the shared ABI check, signal restoration, alternate stack cleanup and private collector destructor intact.
+- Export all resources to retain dynamically loaded PackedScenes. The export plugin substitutes a short marker for each Ruby file at its original path. RubyLoader still reads from the PCK. The compiled script table supplies runtime declarations, so the original source is unnecessary. Scene overrides stay in Godot resources. The preset excludes editor scripts and the demo checks. Keep its test exclusions aligned with src/generate.py.
+
+### Verification on Apple Silicon
+
+`python3 -B tests/check_macos_export.py` drives the English Godot 4.8 Project menu and export dialog headlessly in a disposable copy, then exports via the release CLI. The release test adds an observer only to that copy, verifies an immediate coin edit and a serialized value of 7 yield 21 points, and checks physics, section streaming, signals, respawn and cleanup. It verifies signatures, arm64 dependencies, source replacement, failure without changing any app file, recovery and launch with the project moved aside and no tools on PATH.
+
+On this M1 Pro the unchanged platformer exported from an editor build in 6.20 s with both godot-cpp archives cached, including 2.35 s of native build time. Repeat export took 3.22 s including an 81 ms build check. Release size was 68.56 MiB. Launch Services and direct windowed launches worked after moving the app and deleting the disposable project. Two warm launches loaded the first hazard script in 0.66–0.68 s. The native libraries report macOS 27.0 as their deployment target on this host. Older systems and distribution signing are unverified.
+
+A separate editor run confirmed that a syntax error produced a clickable Ruby location, created no app and allowed successful export after correction in the same session. All existing tests passed, including 11 unit tests, Inspector serialization, iteration, 42 swaps, GC, streaming, motion and platformer tests. The automatic Play test completed 20 replacements at 865 ms median, 969 ms maximum and a 45 ms longest physics gap.
+
+## Completed milestone 8.3.2
 
 Milestone 8.3.2 automatically rebuilds saved Ruby changes during editor Play and restarts the current scene in the same game process. The permanent bridge, replaceable gameplay module, live Inspector updates and pre-Play build remain in place. Use mise-managed Godot 4.8 stable, the pinned official godot-cpp revision in `build.sh`, and Spinel 2026.12.22.1. On this Apple Silicon Mac, the matching source is already in `../spinel` at revision `955e161b`. See README.md for build instructions and source overrides.
 
@@ -55,7 +72,7 @@ Run `python3 -B tests/check_auto_reload.py` for the editor Play acceptance test.
 
 The module test ran 42 swaps in one process, alternating 360 and 800 px/s with the same cached platformer scene. A separate headless macOS run sampled resident memory at 143,168 KiB on swap 6 and 143,232 KiB on swap 41. Longer sessions still need profiling.
 
-Live state migration, standalone game exports and comparative performance benchmarks remain future work. Performance relative to GDScript or C# remains unmeasured.
+Performance relative to GDScript or C# remains unmeasured.
 
 ## References
 

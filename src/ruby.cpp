@@ -165,6 +165,7 @@ static unsigned live_instances = 0;
 static uint64_t generation = 0;
 static bool switching = false;
 
+#ifndef SPINEL_STANDALONE
 static void *open_game(const String &path) {
     if (!game_handle) return dlopen(path.utf8().get_data(), RTLD_NOW | RTLD_LOCAL);
 
@@ -192,6 +193,7 @@ static constexpr const char *game_path = "res://addons/godot_spinel/libgame.dyli
 #else
 static constexpr const char *game_path = "res://addons/godot_spinel/libgame.so";
 #endif
+#endif
 
 static Error load_game(const char *prepared = nullptr) {
     auto *os = OS::get_singleton();
@@ -204,8 +206,13 @@ static Error load_game(const char *prepared = nullptr) {
     if (sigaction(SIGSEGV, nullptr, &segv) || sigaction(SIGBUS, nullptr, &bus)) return ERR_UNAVAILABLE;
     switching = true;
     dlerror();
+#ifndef SPINEL_STANDALONE
     void *candidate = prepared ? dlopen(prepared, RTLD_NOW | RTLD_LOCAL)
                                : open_game(ProjectSettings::get_singleton()->globalize_path(game_path));
+#else
+    // Both signed libraries are siblings in Contents/Frameworks.
+    void *candidate = dlopen("@loader_path/libgame.dylib", RTLD_NOW | RTLD_LOCAL);
+#endif
     auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(dlsym(candidate, "spinel_game")) : nullptr;
     const GameAPI *next = query ? query() : nullptr;
     bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
@@ -446,10 +453,14 @@ class RubyLanguage : public ScriptLanguageExtension {
     GDCLASS(RubyLanguage, ScriptLanguageExtension)
 protected:
     static void _bind_methods() {
+#ifndef SPINEL_STANDALONE
         ClassDB::bind_method(D_METHOD("reload_gameplay"), &RubyLanguage::reload_gameplay);
+#endif
     }
 public:
+#ifndef SPINEL_STANDALONE
     Error reload_gameplay() { return load_game(); }
+#endif
     String _get_name() const override { return "Ruby"; }
     String _get_type() const override { return "RubyScript"; }
     String _get_extension() const override { return "rb"; }
@@ -555,6 +566,7 @@ public:
     void _profiling_start() override { }
     void _profiling_stop() override { }
     void _profiling_set_save_native_calls(bool) override { }
+#ifndef SPINEL_STANDALONE
     String requested_game;
 
     bool capture(const String &message, const Array &data) {
@@ -597,6 +609,9 @@ public:
         ERR_FAIL_COND_MSG(tree->change_scene_to_packed(packed) != OK, "Spinel: scene restart failed");
         if (status == OK) UtilityFunctions::print("Spinel: loaded generation ", generation, " for ", path);
     }
+#else
+    void _frame() override {}
+#endif
     bool _handles_global_class_type(const String &p_type) const override { return {}; }
     Dictionary _get_global_class_name(const String &p_path) const override { return {}; }
 };
@@ -889,12 +904,16 @@ static void start(ModuleInitializationLevel level) {
     ResourceLoader::get_singleton()->add_resource_format_loader(loader);
     ResourceSaver::get_singleton()->add_resource_format_saver(saver);
     if (!Engine::get_singleton()->is_editor_hint()) {
+#ifndef SPINEL_STANDALONE
         ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run build.sh.");
         auto *debugger = EngineDebugger::get_singleton();
         if (OS::get_singleton()->has_feature("editor") && debugger->is_active()) {
             debugger->register_message_capture("spinel", callable_mp(static_cast<RubyLanguage *>(language), &RubyLanguage::capture));
             watching = true;
         }
+#else
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay in Contents/Frameworks.");
+#endif
     }
 }
 
@@ -906,7 +925,9 @@ static void stop(ModuleInitializationLevel level) {
     saver.unref();
     loader.unref();
     Engine::get_singleton()->unregister_script_language(language);
+#ifndef SPINEL_STANDALONE
     if (watching) EngineDebugger::get_singleton()->unregister_message_capture("spinel");
+#endif
     memdelete(language);
     language = nullptr;
     if (game_handle && !live_instances) {

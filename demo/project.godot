@@ -28,3 +28,4 @@ enabled=PackedStringArray("res://addons/godot_spinel/plugin.cfg")
 
 renderer/rendering_method="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.063, 0.075, 0.125, 1)
+textures/vram_compression/import_etc2_astc=true

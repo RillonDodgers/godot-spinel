@@ -32,12 +32,19 @@ def ruby_files():
             yield file
 
 
-def generate():
+# Mirror the demo test exclusions in export_presets.cfg. Do not drop gameplay
+# just because a new script happens to have a similar name.
+DEMO_TESTS = {"check.rb", "check_bindings.rb", "check_exports.rb", "check_motion.rb", "check_stream.rb"}
+
+
+def generate(exporting=False):
     reserved = binding_metadata()
     scripts = []
     sources = sha256()
     for file in ruby_files():
         path = file.relative_to("demo")
+        if exporting and str(path) in DEMO_TESTS:
+            continue
         source = file.read_text()
         # Include helpers and paths so edits, deletions and renames invalidate the build.
         sources.update(str(path).encode() + b"\0" + source.encode() + b"\0")

@@ -10,8 +10,8 @@ from generate import generate, ruby_files, update
 
 BUILD = Path("build")
 RUNTIME = BUILD / "runtime/lib"
-BRIDGE = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden", "-DDEBUG_ENABLED",
-          "-DDEBUG_METHODS_ENABLED", "-Ibuild/cpp/gen/include", "-Ibuild/cpp/include",
+BRIDGE = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden",
+          "-Ibuild/cpp/gen/include", "-Ibuild/cpp/include",
           "-Ibuild/cpp/gdextension", "-Ibuild"]
 TOOLS = ["build.sh", __file__]
 
@@ -90,12 +90,14 @@ def warm_library(library, host):
 
 def build(archive, target, initial):
     started = perf_counter()
-    generate()
+    exporting = "--export" in sys.argv
+    generate(exporting)
     elapsed("Generation", started)
     editor = "--editor" in sys.argv
     mode = "editor" if editor else "optimized"
     game = BUILD / f"game-{mode}.o"
-    bridge = BUILD / "ruby.o"
+    bridge = BUILD / ("ruby-release.o" if exporting else "ruby.o")
+    defines = ["-DSPINEL_STANDALONE"] if exporting else ["-DDEBUG_ENABLED", "-DDEBUG_METHODS_ENABLED"]
     scripts = BUILD / "scripts.o"
     runtime = BUILD / "runtime.o"
     collector = BUILD / "module_gc.o"
@@ -107,7 +109,7 @@ def build(archive, target, initial):
         (collector, "src/module_gc.c", ["cc", "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
                                         "-Ibuild/runtime/lib/regexp", "-Ibuild/runtime/lib/regexp/shim"],
          RUNTIME / "sp_gc.c", rt),
-        (bridge, "src/ruby.cpp", ["c++", *BRIDGE], "src/scripts.h",
+        (bridge, "src/ruby.cpp", ["c++", *BRIDGE, *defines], "src/scripts.h",
          "build/bindings.inc", "build/export_rules.inc", archive),
         (scripts, "src/module.cpp", ["c++", "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
          "build/scripts.inc", "src/scripts.h"),
@@ -141,13 +143,16 @@ def build(archive, target, initial):
     else:
         gameplay()
 
-    last = BUILD / "linked-mode"
+    last = BUILD / ("export-linked-mode" if exporting else "linked-mode")
     mac = sys.platform == "darwin"
     link = ["c++", "-dynamiclib"] if mac else ["c++", "-shared", "-Wl,-z,defs"]
     host_flags = ["-install_name", "@loader_path/" + host.name] if mac else ["-Wl,-soname," + host.name, "-ldl"]
     # Keep each Spinel kernel and its GC globals private to its own module.
     game_flags = (["-Wl,-dead_strip", "-Wl,-exported_symbol,_spinel_game"] if mac else
                   ["-Wl,--version-script=src/game.map", "-Wl,-rpath,$ORIGIN"])
+    if exporting:
+        # A fixed install name is only appropriate for non-replaceable gameplay.
+        game_flags.extend(["-install_name", "@loader_path/" + target.name])
     rebuild_host = stale(host, bridge, archive)
     # Each watch request needs a distinct inode even for identical generated C.
     watch = "--watch" in sys.argv
