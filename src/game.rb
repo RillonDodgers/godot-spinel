@@ -10,6 +10,64 @@ module Godot
 
   ffi_func :gs_node2d_id, [:str], :uint64
 
+  ffi_func :gs_connect, [:uint64, :str, :int, :int], :int
+  ffi_func :gs_queue_free, [:uint64], :void
+  ffi_func :gs_spawn_scene, [:uint64, :str, :str, :double, :double], :uint64
+
+  class BlockSignal
+    def initialize(owner, name, arity, connections)
+      @owner = owner
+      @name = name
+      @arity = arity
+      @connections = connections
+      @handlers = []
+    end
+
+    def connect(&block)
+      raise "Signal requires a block" unless block
+      # Godot compares bound callables by method. Share one per signal.
+      if @handlers.empty?
+        token = @connections.length
+        unless Godot.gs_connect(@owner, @name, @arity, token) == 1
+          raise "Could not connect #{@name}"
+        end
+        @connections << self
+      end
+      @handlers << block
+      self
+    end
+
+    def dispatch(argument)
+      count = @handlers.length
+      if @arity == 0
+        count.times { |i| @handlers[i].call }
+      else
+        node = Godot::Node2D.new.__bind(argument)
+        count.times { |i| @handlers[i].call(node) }
+      end
+    end
+  end
+
+  class CanvasItem
+    def __emit(token, argument)
+      @connections[token].dispatch(argument)
+    end
+
+    def ruby_script
+      $node_scripts[@native_id]
+    end
+
+    def queue_free
+      Godot.gs_queue_free(@native_id)
+    end
+
+    def spawn_scene(path, name, x, y)
+      id = Godot.gs_spawn_scene(@native_id, path, name, x, y)
+      raise "Could not spawn #{path}" if id == 0
+      Godot::Node2D.new.__bind(id)
+    end
+  end
+
   class Node
     def initialize(path = ".")
       @path = path

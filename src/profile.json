@@ -1,1 +1,1 @@
-{"enabled_classes":["ScriptLanguageExtension","ScriptExtension","ResourceFormatLoader","ResourceFormatSaver","ResourceLoader","ResourceSaver","Engine","FileAccess","Node2D","Control","Label","ProjectSettings","OS","PackedScene","SceneTree","Window","CharacterBody2D","Input"]}
+{"enabled_classes":["ScriptLanguageExtension","ScriptExtension","ResourceFormatLoader","ResourceFormatSaver","ResourceLoader","ResourceSaver","Engine","FileAccess","Node2D","Control","Label","ProjectSettings","OS","PackedScene","SceneTree","Window","CharacterBody2D","Input","Area2D"]}

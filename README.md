@@ -1,6 +1,6 @@
 # Ruby scripts for Godot 4.8
 
-After building, run `mise exec -- godot --path demo` or open the project with `mise exec -- godot --editor --path demo` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Walk just past the end of the low ceiling, jump straight up, then steer right to land on the ledge. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
+After building, run `mise exec -- godot --path demo` or open the project with `mise exec -- godot --editor --path demo` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect yellow squares and avoid red blocks. Hitting red returns you to the beginning of that section with your score intact. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
 
 Open `main.tscn` and press F6 for the original Ruby counter.
 
@@ -23,7 +23,7 @@ Restart the editor after replacing the extension itself. An editor still running
 
 ## Attach a script
 
-1. Select a Control, Node2D or CharacterBody2D without a script, then choose Attach Script and select Ruby.
+1. Select a Control, Node2D, Area2D or CharacterBody2D without a script, then choose Attach Script and select Ruby.
 2. For CharacterBody2D, load `res://platform_player.rb` and add a collision shape. For Node2D, load `res://player.rb`. For Control, enter `res://main.rb` and click Load. Give the Control a Label child named `Label`.
 3. To create a new script, use a new path such as `res://status.rb` and click Create. Keep the generated class name unique and put your code in `_ready`, `_process(delta)` or `_physics_process(delta)`.
 4. Save the script and scene. The Spinel Build plugin runs `build.sh` before Play. For command-line runs, build manually after edits.
@@ -50,6 +50,22 @@ end
 
 The demo reuses a Vector2 allocated in `initialize` to avoid allocating one every frame. Helpers can define ordinary Ruby classes or modules. Spinel follows literal `require_relative` paths at compile time. Only files declaring a supported Godot subclass enter the attachment registry.
 
+## Signals and scrolling terrain
+
+The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins. The live scene count is bounded. The score history stores one key per pickup for the life of the run.
+
+Ruby scripts can connect blocks to their own generated signals. For example, on an Area2D configured to detect just the player:
+
+```ruby
+class Pickup < Godot::Area2D
+  def _ready
+    body_entered.connect { |body| queue_free }
+  end
+end
+```
+
+The bridge accepts zero arguments or one Node2D or Area2D argument, delivered as a Node2D reference. Use `body.ruby_script` to access its attached Ruby object. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
+
 ## Binding coverage
 
 Run `./build.sh --coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
@@ -63,13 +79,14 @@ python3 -B -m unittest discover -s tests
 ./build.sh
 mise exec -- godot --headless --path demo --script check_bindings.rb
 mise exec -- godot --headless --path demo --script check.rb
+mise exec -- godot --headless --path demo --script check_stream.rb --fixed-fps 60
 for fps in 30 120; do
     mise exec -- godot --headless --path demo --script check_platformer.gd --fixed-fps "$fps" || exit 1
     mise exec -- godot --headless --path demo --script check_motion.rb --fixed-fps "$fps" || exit 1
 done
 ```
 
-The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The three Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
+The generator tests use synthetic API data. The GDScript platformer test drives input and independently observes the native body controlled by compiled Ruby. The streaming test cycles through 500 sections, forces GC before pickups and checks attachment counts after teardown. The four Ruby tests run as Godot::SceneTree scripts and exit with status 1 on failure. The bindings test checks global translation and a rotated unit vector. The counter test checks independent instances, pause/resume, GC, detach/reattach and elapsed time. The movement test sets the starting position, exercises Vector2 copies and transforms, forces GC and checks displacement against the actual elapsed simulation time after crossing one second.
 
 ## How it works
 
@@ -81,4 +98,4 @@ The generator tests use synthetic API data. The GDScript platformer test drives 
 
 ## Prototype limits
 
-Control, Node2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, signals, exports and debugging remain open.
+Control, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Enums, general object references, containers, Variant, arbitrary signal signatures, exports and debugging remain open.

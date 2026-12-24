@@ -2,13 +2,13 @@
 from collections import Counter
 
 if __package__:
-    from .bindings import TARGETS, TYPES, discover
+    from .bindings import TARGETS, TYPES, discover, discover_signals
 else:
-    from bindings import TARGETS, TYPES, discover
+    from bindings import TARGETS, TYPES, discover, discover_signals
 
 
 def exclusion_group(reason):
-    for prefix in ("unsupported argument", "unsupported return", "unsupported type",
+    for prefix in ("unsupported signal arguments", "unsupported argument", "unsupported return", "unsupported type",
                    "default argument", "missing or incompatible getter", "missing or incompatible setter"):
         if reason.startswith(prefix + " "):
             return prefix
@@ -22,19 +22,22 @@ def ranked(counts):
 def coverage(api):
     totals, reasons, types = Counter(), Counter(), Counter()
     rows, exclusions = [], []
+    singletons = {s["type"] for s in api.get("singletons", [])}
     for cls in sorted(api["classes"], key=lambda c: c["name"]):
         name = cls["name"]
         methods, properties, skipped = discover(cls)
+        signals, excluded_signals = discover_signals(cls, methods, properties)
+        skipped.extend(excluded_signals)
         selected = name in TARGETS
         totals["classes"] += 1
-        totals["compatible"] += bool(methods or properties)
+        totals["compatible"] += bool(methods or properties or signals)
         totals["selected"] += selected
         counts = []
-        for key, members in (("methods", methods), ("properties", properties)):
+        for key, members in (("methods", methods), ("properties", properties), ("signals", signals)):
             declared = cls.get(key, [])
             totals[key] += len(declared)
             totals["compatible_" + key] += len(members)
-            if selected:
+            if selected and (key != "signals" or name not in singletons):
                 totals["selected_" + key] += len(members)
             counts.append(f"{len(members)}/{len(declared)}")
             for member in declared:
@@ -46,20 +49,21 @@ def coverage(api):
                         types[member["return_value"]["type"]] += 1
         exclusions.extend(skipped)
         reasons.update(exclusion_group(line.split("): ", 1)[1]) for line in skipped)
-        rows.append(f"{'*' if selected else ' '} {counts[0]:>10} {counts[1]:>12}  {name}")
+        rows.append(f"{'*' if selected else ' '} {counts[0]:>10} {counts[1]:>12} {counts[2]:>9}  {name}")
 
     summary = ["Godot class API coverage", "                     Eligible   Declared   Enabled"]
-    for key in ("classes", "methods", "properties"):
+    for key in ("classes", "methods", "properties", "signals"):
         suffix = "" if key == "classes" else "_" + key
         summary.append(f"{key:19} {totals['compatible'+suffix]:9} {totals[key]:10} {totals['selected'+suffix]:9}")
     summary.append("Supported types: " + ", ".join(sorted(TYPES)) + " (plus void returns)")
     report = summary + [
         "", "Eligible means signature-compatible, before native compilation. Classes need at least one eligible member.",
         "Enabled counts the current generator targets. Inherited members are counted only on their declaring class.",
+        "Signal signatures allow no arguments or one Node2D/Area2D. Runtime connections require an attached CanvasItem script.",
         "Property accessors also count as methods. Each exclusion records the first failing rule.",
         "", "Exclusions by reason", *ranked(reasons),
-        "", "Eligible/declared by class (* enabled)", "     Methods   Properties  Class", *rows,
-        "", "Type occurrences in arguments, explicit results and properties (+ supported)",
+        "", "Eligible/declared by class (* enabled)", "     Methods   Properties   Signals  Class", *rows,
+        "", "Type occurrences in method and signal arguments, explicit results and properties (+ method/property conversion)",
         *ranked({('+' if name in TYPES else '-') + ' ' + name: n for name, n in types.items()}),
         "", "Excluded members", *exclusions,
     ]

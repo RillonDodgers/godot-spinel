@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 import re
 
-BASES = ("Control", "Node2D", "CharacterBody2D", "SceneTree")
+BASES = ("Control", "Node2D", "CharacterBody2D", "Area2D", "SceneTree")
 TARGETS = ("CanvasItem", "Node2D", "CollisionObject2D", "PhysicsBody2D",
-           "CharacterBody2D", "Input", "Engine")
+           "CharacterBody2D", "Area2D", "Input", "Engine")
 
 # Ruby keywords, core object operations and handwritten helpers in game.rb.
 RESERVED = set("""
@@ -14,7 +14,7 @@ alias and begin break case class def defined do else elsif end ensure false for 
 in module next nil not or redo rescue retry return self super then true undef
 unless until when while yield initialize clone dup inspect send method methods
 object_id hash freeze display extend public_send raise puts print require to_s
-text script_path class_name set_process set_script get_node_2d get_node add_scene quit
+text script_path class_name set_process set_script get_node_2d get_node add_scene quit queue_free spawn_scene ruby_script
 """.split())
 
 
@@ -140,6 +140,23 @@ def discover(cls):
     return methods, properties, skipped
 
 
+def discover_signals(cls, methods, properties):
+    signals, skipped = {}, []
+    for signal in sorted(cls.get("signals", []), key=lambda item: item["name"]):
+        name = signal["name"]
+        args = tuple(arg["type"] for arg in signal.get("arguments", []))
+        reason = name_error(name)
+        if name in methods or name in properties or name in signals:
+            reason = "name conflicts with another member"
+        elif args not in ((), ("Node2D",), ("Area2D",)):
+            reason = "unsupported signal arguments " + ", ".join(args)
+        if reason:
+            skipped.append(f"{cls['name']}.{name} (signal): {reason}")
+        else:
+            signals[name] = len(args)
+    return signals, skipped
+
+
 def emit_method(owner, name, signature, ffi, cpp, singleton):
     symbol = f"gs_{owner.lower()}_{name}"
     params, types, values = [], [], []
@@ -241,7 +258,7 @@ def generate(api, update):
         emitted.add(owner)
         ruby.append(f"  class {owner}" + (f" < {parent}" if parent else ""))
         if owner == "CanvasItem":
-            ruby.extend(["    def __bind(id)", "      @native_id = id", "      self", "    end"])
+            ruby.extend(["    def __bind(id)", "      @native_id = id", "      @connections = []", "      self", "    end"])
         if owner in TARGETS:
             header = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", owner)
             header = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", header)
@@ -251,6 +268,13 @@ def generate(api, update):
             prefix = "self." if singleton else ""
             methods, properties, skipped = discover(cls)
             report.extend(skipped)
+            if not singleton:
+                signals, skipped = discover_signals(cls, methods, properties)
+                report.extend(skipped)
+                for name, arity in signals.items():
+                    ruby.extend([f"    def {name}",
+                                 f'      @__signal_{name} ||= Godot::BlockSignal.new(@native_id, "{name}", {arity}, @connections)',
+                                 "    end"])
             for name, signature in methods.items():
                 ruby.extend(emit_method(owner, name, signature, ffi, cpp, singleton))
             for key, (getter, setter) in properties.items():

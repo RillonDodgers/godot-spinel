@@ -1,53 +1,60 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://platform_player.rb" id="1_player"]
+[ext_resource type="Script" path="res://platformer.rb" id="2_world"]
 
 [sub_resource type="RectangleShape2D" id="Body"]
-size = Vector2(74, 152)
+size = Vector2(36, 60)
 
 [node name="Platformer" type="Node2D"]
+script = ExtResource("2_world")
 
-[node name="Background" type="Polygon2D" parent="."]
-color = Color(0.31, 0.31, 0.32, 1)
-polygon = PackedVector2Array(0, 0, 880, 0, 880, 950, 0, 950)
+[node name="Background" type="CanvasLayer" parent="."]
+layer = -1
 
-[node name="Terrain" type="StaticBody2D" parent="."]
+[node name="Sky" type="ColorRect" parent="Background"]
+offset_right = 1280.0
+offset_bottom = 720.0
+color = Color(0.29, 0.29, 0.31, 1)
+mouse_filter = 2
 
-[node name="Floor" type="CollisionPolygon2D" parent="Terrain"]
-polygon = PackedVector2Array(0, 590, 156, 590, 170, 580, 258, 580, 272, 590, 554, 590, 568, 580, 654, 580, 668, 590, 880, 590, 880, 950, 860, 950, 860, 888, 264, 888, 264, 950, 0, 950)
+[node name="Boundary" type="StaticBody2D" parent="."]
 
-[node name="Surface" type="Polygon2D" parent="Terrain/Floor"]
-color = Color(0.09, 0.78, 0.27, 1)
-polygon = PackedVector2Array(0, 590, 156, 590, 170, 580, 258, 580, 272, 590, 554, 590, 568, 580, 654, 580, 668, 590, 880, 590, 880, 950, 860, 950, 860, 888, 264, 888, 264, 950, 0, 950)
-
-[node name="Ceiling" type="CollisionPolygon2D" parent="Terrain"]
-polygon = PackedVector2Array(0, 0, 464, 0, 464, 96, 364, 96, 364, 196, 0, 196)
-
-[node name="Surface" type="Polygon2D" parent="Terrain/Ceiling"]
-color = Color(0.09, 0.78, 0.27, 1)
-polygon = PackedVector2Array(0, 0, 464, 0, 464, 96, 364, 96, 364, 196, 0, 196)
-
-[node name="Ledge" type="CollisionPolygon2D" parent="Terrain"]
-polygon = PackedVector2Array(660, 195, 880, 195, 880, 394, 660, 394)
-
-[node name="Surface" type="Polygon2D" parent="Terrain/Ledge"]
-color = Color(0.09, 0.78, 0.27, 1)
-polygon = PackedVector2Array(660, 195, 880, 195, 880, 394, 660, 394)
-
-[node name="LeftWall" type="CollisionPolygon2D" parent="Terrain"]
-polygon = PackedVector2Array(-40, -40, 0, -40, 0, 600, -40, 600)
-
-[node name="RightWall" type="CollisionPolygon2D" parent="Terrain"]
-polygon = PackedVector2Array(880, -40, 920, -40, 920, 600, 880, 600)
+[node name="LeftWall" type="CollisionPolygon2D" parent="Boundary"]
+polygon = PackedVector2Array(-40, -100, 0, -100, 0, 540, -40, 540)
 
 [node name="Player" type="CharacterBody2D" parent="."]
-position = Vector2(426, 504)
-floor_snap_length = 12.0
-floor_constant_speed = true
+position = Vector2(144, 490)
+collision_layer = 2
+z_index = 1
 script = ExtResource("1_player")
 
 [node name="Collision" type="CollisionShape2D" parent="Player"]
 shape = SubResource("Body")
 
 [node name="Body" type="Polygon2D" parent="Player"]
-polygon = PackedVector2Array(-37, -76, 37, -76, 37, 76, -37, 76)
+polygon = PackedVector2Array(-18, -30, 18, -30, 18, 30, -18, 30)
+
+[node name="Camera" type="Camera2D" parent="Player"]
+limit_left = 0
+limit_top = 0
+limit_bottom = 720
+position_smoothing_enabled = false
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Coin" type="ColorRect" parent="HUD"]
+offset_left = 28.0
+offset_top = 30.0
+offset_right = 48.0
+offset_bottom = 50.0
+color = Color(1, 0.81, 0.12, 1)
+
+[node name="Score" type="Label" parent="HUD"]
+offset_left = 60.0
+offset_top = 16.0
+offset_right = 240.0
+offset_bottom = 64.0
+theme_override_font_sizes/font_size = 28
+text = "0"
+vertical_alignment = 1

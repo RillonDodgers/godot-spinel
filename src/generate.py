@@ -39,8 +39,8 @@ def generate():
     lines.extend(f'require_relative "../demo/{p.with_suffix("")}"' for p, *_ in scripts)
     # Spinel marks global hashes as GC roots. Each attachment owns one entry.
     lines.extend(f"$instances_{i} = {{}}" for i in range(len(scripts)))
-    lines += ["module Game", "  #: (Integer, Integer, Integer, Float) -> Integer",
-              "  def self.dispatch(index, id, event, delta)", "    case index"]
+    lines += ["$node_scripts = {}", "module Game", "  #: (Integer, Integer, Integer, Float, Integer, Integer) -> Integer",
+              "  def self.dispatch(index, id, event, delta, token, argument)", "    case index"]
     if not scripts:
         lines.append("    when -1 then nil")
     table = ["static const ScriptInfo scripts[] = {"]
@@ -48,8 +48,13 @@ def generate():
         start = "_initialize" if base == "SceneTree" else "_ready"
         slot = f"$instances_{i}[id]"
         bind = ".__bind(Godot.gs_current_id)" if base != "SceneTree" else ""
-        lines += [f"    when {i}", "      case event", f"      when 0 then {slot} = {name}.new{bind}",
-                  f"      when 1 then $instances_{i}.delete(id)"]
+        lines += [f"    when {i}", "      case event", f"      when 0 then {slot} = {name}.new{bind}"]
+        if bind:
+            lines.append(f"        $node_scripts[Godot.gs_current_id] = {slot}")
+        lines.append(f"      when 1 then $instances_{i}.delete(id)")
+        if bind:
+            lines.append("        $node_scripts.delete(Godot.gs_current_id)")
+            lines.append(f"      when 5 then {slot}.__emit(token, argument)")
         if start in methods:
             lines.append(f"      when 2 then {slot}.{start}")
         if "_process" in methods:

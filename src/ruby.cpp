@@ -1,4 +1,5 @@
 #include <cstring>
+#include <vector>
 #include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -21,7 +22,7 @@ using namespace godot;
 
 
 extern "C" void game_init();
-extern "C" int run_ruby(int index, int64_t id, int event, double delta);
+extern "C" int run_ruby(int index, int64_t id, int event, double delta, int token, int64_t argument);
 static thread_local Object *current;
 static CharString result_text;
 
@@ -46,6 +47,31 @@ extern "C" uint64_t gs_node2d_id(const char *path) {
     return node->get_instance_id();
 }
 #include "bindings.inc"
+
+extern "C" void gs_queue_free(uint64_t id) {
+    auto *node = Object::cast_to<Node>(ObjectDB::get_instance(id));
+    ERR_FAIL_NULL(node);
+    node->queue_free();
+}
+
+extern "C" uint64_t gs_spawn_scene(uint64_t parent_id, const char *path, const char *name, double x, double y) {
+    auto *parent = Object::cast_to<Node>(ObjectDB::get_instance(parent_id));
+    ERR_FAIL_NULL_V(parent, 0);
+    Ref<PackedScene> scene = ResourceLoader::get_singleton()->load(String::utf8(path));
+    ERR_FAIL_COND_V(scene.is_null(), 0);
+    Node *node = scene->instantiate();
+    ERR_FAIL_NULL_V(node, 0);
+    auto *child = Object::cast_to<Node2D>(node);
+    if (!child) {
+        memdelete(node);
+        ERR_FAIL_V_MSG(0, "spawn_scene requires a Node2D root");
+    }
+    child->set_name(String::utf8(name));
+    child->set_position(Vector2(x, y));
+    uint64_t id = child->get_instance_id();
+    parent->add_child(child);
+    return id;
+}
 
 extern "C" void gs_set_text(const char *path, const char *value) {
     Label *label = Object::cast_to<Label>(lookup(path));
@@ -110,6 +136,8 @@ struct ScriptInfo {
     bool physics;
 
     int arity(const StringName &method) const {
+        if (method == StringName("_spinel_signal")) return 2;
+        if (method == StringName("_spinel_notify")) return 1;
         if (has_start && method == StringName(start)) return 0;
         if (physics && method == StringName("_physics_process")) return 1;
         if (processes && method == StringName("_process")) return 1;
@@ -215,7 +243,8 @@ public:
         script.instantiate();
         String klass = name.to_pascal_case();
         if (klass.is_empty()) klass = "Main";
-        String base = ClassDB::is_parent_class(parent, "CharacterBody2D") ? "CharacterBody2D" :
+        String base = ClassDB::is_parent_class(parent, "Area2D") ? "Area2D" :
+                      ClassDB::is_parent_class(parent, "CharacterBody2D") ? "CharacterBody2D" :
                       ClassDB::is_parent_class(parent, "Node2D") ? "Node2D" : "Control";
         script->_set_source_code("class " + klass + " < Godot::" + base + "\n  def _ready\n  end\nend\n");
         return script;
@@ -336,21 +365,44 @@ public:
 };
 
 // Numeric events match the dispatch cases generated in generate.py.
-enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS };
+enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS, SIGNAL_EVENT };
+struct Connection {
+    StringName name;
+    Callable callback;
+};
+static thread_local struct Instance *active_instance = nullptr;
 struct Instance {
     Object *owner;
     Ref<RubyScript> script;
     const ScriptInfo *info;
     int64_t id;
 
-    bool send(Event event, double delta = 0) {
+    std::vector<Connection> connections;
+
+    bool send(Event event, double delta = 0, int token = 0, int64_t argument = 0) {
+        Instance *previous_instance = active_instance;
+        active_instance = this;
         Object *previous = current;
         current = owner;
-        bool ok = run_ruby(int(info - scripts), id, event, delta);
+        bool ok = run_ruby(int(info - scripts), id, event, delta, token, argument);
+        active_instance = previous_instance;
         current = previous;
         return ok;
     }
 };
+// Godot retains only a callable on the owner and a small slot number.
+// The GC-traced Ruby attachment retains the actual block.
+extern "C" int gs_connect(uint64_t owner, const char *name, int count, int token) {
+    ERR_FAIL_COND_V(!active_instance || current->get_instance_id() != owner, 0);
+    auto &connections = active_instance->connections;
+    ERR_FAIL_COND_V(token != int(connections.size()), 0);
+    StringName signal(String::utf8(name));
+    Callable callback = Callable(current, count ? "_spinel_signal" : "_spinel_notify").bind(token);
+    ERR_FAIL_COND_V(current->connect(signal, callback) != OK, 0);
+    connections.push_back({signal, callback});
+    return 1;
+}
+
 static int arity(void *data, const void *name) {
     return static_cast<Instance *>(data)->info->arity(*static_cast<const StringName *>(name));
 }
@@ -370,6 +422,26 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
     }
     error->error = GDEXTENSION_CALL_OK;
     auto *instance = static_cast<Instance *>(data);
+    const auto &method = *static_cast<const StringName *>(name);
+    if (method == StringName("_spinel_signal") || method == StringName("_spinel_notify")) {
+        const Variant &slot = *static_cast<const Variant *>(args[count - 1]);
+        int token = int(slot);
+        if (slot.get_type() != Variant::INT || token < 0 || token >= int(instance->connections.size())) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = count - 1;
+            error->expected = GDEXTENSION_VARIANT_TYPE_INT;
+            return;
+        }
+        int64_t argument = 0;
+        if (count == 2) {
+            const Variant &value = *static_cast<const Variant *>(args[0]);
+            auto *node = Object::cast_to<Node2D>((Object *)value);
+            if (!node) return;
+            argument = node->get_instance_id();
+        }
+        instance->send(SIGNAL_EVENT, 0, token, argument);
+        return;
+    }
     double delta = 0;
     if (count) {
         const Variant &arg = *static_cast<const Variant *>(args[0]);
@@ -402,6 +474,10 @@ static GDExtensionScriptInstanceInfo3 callbacks() {
     info.call_func = invoke;
     info.free_func = [](void *data) {
         auto *instance = static_cast<Instance *>(data);
+        for (const auto &connection : instance->connections) {
+            if (instance->owner->is_connected(connection.name, connection.callback))
+                instance->owner->disconnect(connection.name, connection.callback);
+        }
         instance->send(DETACH);
         delete instance;
     };

@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[sub_resource type="RectangleShape2D" id="Box"]
+size = Vector2(1280, 180)
+
+[node name="Section" type="StaticBody2D"]
+
+[node name="Collision" type="CollisionShape2D" parent="."]
+position = Vector2(640, 630)
+shape = SubResource("Box")
+
+[node name="Face" type="Polygon2D" parent="."]
+color = Color(0.09, 0.78, 0.27, 1)
+polygon = PackedVector2Array(0, 540, 1280, 540, 1280, 720, 0, 720)

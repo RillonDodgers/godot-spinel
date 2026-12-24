@@ -102,3 +102,17 @@ class BindingsTest(unittest.TestCase):
         self.assertRegex(summary, r"methods\s+2\s+3\s+1")
         self.assertIn("Other.bad (method): unsupported return Variant", report)
         self.assertIn("- Variant", report)
+
+    def test_signal_discovery_and_exclusions(self):
+        cls = dict(name="Area2D", signals=[
+            dict(name="hidden"), dict(name="body_entered", arguments=[dict(type="Node2D")]),
+            dict(name="area_entered", arguments=[dict(type="Area2D")]),
+            dict(name="shape", arguments=[dict(type="Node2D"), dict(type="int")]),
+            dict(name="event", arguments=[dict(type="InputEvent")]),
+            dict(name="queue_free"), dict(name="position"), dict(name="move")])
+        signals, skipped = bindings.discover_signals(cls, {"move"}, {"position"})
+        self.assertEqual(signals, {"hidden": 0, "body_entered": 1, "area_entered": 1})
+        self.assertEqual(len(skipped), 5)
+        summary, report = api_coverage.coverage(dict(classes=[cls]))
+        self.assertRegex(summary, r"signals\s+5\s+8\s+5")
+        self.assertIn("Area2D.event (signal): unsupported signal arguments InputEvent", report)

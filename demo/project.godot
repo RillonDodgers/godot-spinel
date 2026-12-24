@@ -16,11 +16,9 @@ config/features=PackedStringArray("4.8", "GL Compatibility")
 
 [display]
 
-window/size/viewport_width=880
-window/size/viewport_height=950
-window/size/window_width_override=616
-window/size/window_height_override=665
-window/stretch/mode="viewport"
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
 
 [editor_plugins]
 
