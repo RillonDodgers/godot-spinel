@@ -40,3 +40,8 @@ run = [
 [tasks.clean]
 description = "Remove generated bindings and native outputs, keeping dependencies and exports"
 run = "python3 -B build.py clean"
+
+[tasks.ios]
+description = "Export the Pulse example to build/ios/Pulse.xcodeproj"
+depends = ["build"]
+run = "python3 -B -m tools.ios"

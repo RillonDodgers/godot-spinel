@@ -1,0 +1,12 @@
+config_version=5
+[application]
+config/name="Spinel Pulse"
+config/icon="res://pulse.svg"
+run/main_scene="res://main.tscn"
+[display]
+window/handheld/orientation=1
+[input_devices]
+pointing/emulate_mouse_from_touch=true
+[rendering]
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true

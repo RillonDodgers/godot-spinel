@@ -1,0 +1,6 @@
+[configuration]
+entry_symbol="spinel_entry"
+compatibility_minimum="4.8"
+[libraries]
+macos.editor.arm64="res://libspinel.dylib"
+ios.arm64="res://libpulse.a"

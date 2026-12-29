@@ -218,6 +218,10 @@ static constexpr const char *game_path = "res://addons/godot_spinel/libgame.so";
 #endif
 #endif
 
+#ifdef SPINEL_STATIC_GAME
+extern "C" const GameAPI *spinel_game();
+#endif
+
 static Error load_game(const char *prepared = nullptr) {
     auto *os = OS::get_singleton();
     if (Engine::get_singleton()->is_editor_hint() || os->get_thread_caller_id() != os->get_main_thread_id())
@@ -228,6 +232,11 @@ static Error load_game(const char *prepared = nullptr) {
     struct sigaction segv, bus;
     if (sigaction(SIGSEGV, nullptr, &segv) || sigaction(SIGBUS, nullptr, &bus)) return ERR_UNAVAILABLE;
     switching = true;
+#ifdef SPINEL_STATIC_GAME
+    // The iOS executable owns both the bridge and the game for its entire lifetime.
+    void *candidate = nullptr;
+    const GameAPI *next = spinel_game();
+#else
     dlerror();
 #ifndef SPINEL_STANDALONE
     void *candidate = prepared ? dlopen(prepared, RTLD_NOW | RTLD_LOCAL)
@@ -238,6 +247,7 @@ static Error load_game(const char *prepared = nullptr) {
 #endif
     auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(dlsym(candidate, "spinel_game")) : nullptr;
     const GameAPI *next = query ? query() : nullptr;
+#endif
     bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
                  next->initialize && next->dispatch && next->scripts && next->initialize();
     sigaction(SIGSEGV, &segv, nullptr);
@@ -249,8 +259,8 @@ static Error load_game(const char *prepared = nullptr) {
         game = next;
         ++generation;
         if (previous) dlclose(previous);
-    } else if (candidate) {
-        dlclose(candidate);
+    } else if (candidate || next) {
+        if (candidate) dlclose(candidate);
         result = ERR_INVALID_DATA;
     } else {
         if (const char *error = dlerror()) WARN_PRINT(String::utf8(error));
@@ -993,7 +1003,7 @@ static void start(ModuleInitializationLevel level) {
             watching = true;
         }
 #else
-        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay in Contents/Frameworks.");
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize standalone Spinel gameplay.");
 #endif
     }
 }

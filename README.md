@@ -26,6 +26,7 @@ Both Play and the editor build automatically. Use `mise tasks` to list the comma
 | `mise run benchmark` | Compare standalone games on Apple Silicon |
 | `mise run coverage` | Write the binding report to `build/coverage.txt` |
 | `mise run export` | Build and verify `build/Platformer.app` on Apple Silicon |
+| `mise run ios` | Export the [Spinel Pulse iPhone example](docs/ios.md) to Xcode on Apple Silicon |
 | `mise run clean` | Remove generated code, objects and libraries. Keep dependencies, SDKs, results and exported apps |
 
 ## Try the demos

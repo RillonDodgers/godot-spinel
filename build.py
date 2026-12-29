@@ -50,7 +50,7 @@ def fetch_cpp():
         sys.exit(f"Expected godot-cpp {REVISION} in {CPP}")
 
 
-def build_cpp(host, arch, release):
+def build_cpp(host, arch, release, *options):
     fetch_cpp()
     target = "template_release" if release else "template_debug"
     archive = CPP / "bin" / f"libgodot-cpp.{host}.{target}.{arch}.a"
@@ -61,7 +61,7 @@ def build_cpp(host, arch, release):
     if not archive.exists() or any(not p.exists() or p.read_bytes() != selection.read_bytes() for p in stamps):
         active.unlink(missing_ok=True)
         run("mise", "x", "uv@0.14.0", "--", "uvx", "--from", "scons==4.11.1", "scons", "-j8",
-            f"arch={arch}", "api_version=4.8", f"build_profile={selection}", f"target={target}", cwd=CPP)
+            *options, f"arch={arch}", "api_version=4.8", f"build_profile={selection}", f"target={target}", cwd=CPP)
         for stamp in stamps:
             shutil.copyfile(selection, stamp)
     return archive

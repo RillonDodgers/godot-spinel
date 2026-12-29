@@ -21,11 +21,13 @@ FAMILIES = {
     "world": ("PhysicsBody2D+", "Light2D+", "CollisionShape2D", "CollisionPolygon2D", "Line2D",
               "Path2D", "PathFollow2D", "Marker2D", "VisibleOnScreenNotifier2D+", "RemoteTransform2D",
               "ShapeCast2D", "AudioStreamPlayer2D", "LightOccluder2D", "Parallax2D"),
+    "rendering": ("RenderingServer",),
     "services": ("Time", "Performance", "Geometry2D", "InputMap", "TranslationServer", "AudioServer"),
 }
 PROFILES = {
     "demo": (),
-    "expanded": tuple(FAMILIES),
+    "expanded": tuple(name for name in FAMILIES if name != "rendering"),
+    "pulse": ("rendering",),
 }
 
 

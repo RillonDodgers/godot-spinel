@@ -17,6 +17,8 @@ BRIDGE = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden",
 TOOLS = ["build.py", __file__]
 
 class NativeBuild:
+    cc = ("cc",)
+    cxx = ("c++",)
     RUNTIME_ARCHIVE = RUNTIME / "libspinel_rt_pic.a"
 
     def __init__(self, archive, target, mode):
@@ -74,23 +76,23 @@ class NativeBuild:
         return [
             CompileUnit(
                 self.collector, "src/module_gc.c",
-                ["cc", "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
+                [*self.cc, "-O2", "-ffp-contract=off", "-fPIC", "-Ibuild/runtime/lib",
                  "-Ibuild/runtime/lib/regexp", "-Ibuild/runtime/lib/regexp/shim"],
                 RUNTIME / "sp_gc.c", self.RUNTIME_ARCHIVE
             ),
             CompileUnit(
-                self.bridge, "src/ruby.cpp", ["c++", *BRIDGE, *defines],
+                self.bridge, "src/ruby.cpp", [*self.cxx, *BRIDGE, *defines],
                 "src/scripts.h", "build/bindings.inc", "build/export_rules.inc", self.archive
             ),
             CompileUnit(
                 self.scripts, "src/module.cpp",
-                ["c++", "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
+                [*self.cxx, "-std=c++17", "-Ibuild", "-fPIC", "-fvisibility=hidden"],
                 "build/scripts.inc", "src/scripts.h"
             ),
         ]
 
     def compile_gameplay(self):
-        flags = ["cc", "-fPIC", *spinel(), "-Ibuild", "-Ibuild/runtime/lib",
+        flags = [*self.cc, "-fPIC", *spinel(), "-Ibuild", "-Ibuild/runtime/lib",
                  "-Ibuild/runtime/lib/regexp", "-Wno-comment", "-Wno-unused-value"]
         deps = ["build/cflags", self.RUNTIME_ARCHIVE]
         CompileUnit(self.runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", *deps).compile()
