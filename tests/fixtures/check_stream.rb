@@ -43,8 +43,8 @@ class CheckStream < Godot::SceneTree
         end
         return
       end
-      # Tree, world, player and five groups of four coins + one hazard, minus one coin.
-      unless Game.instance_count == 27 && $node_scripts.length == 26 && @score.text == (@round + 1).to_s
+      # Tree, world, player and five groups of four coins + four ingots + one hazard, minus one coin.
+      unless Game.instance_count == 47 && $node_scripts.length == 46 && @score.text == (@round + 1).to_s
         puts "FAIL: round #{@round}, attachments #{Game.instance_count}, nodes #{$node_scripts.length}, score #{@score.text}"
         quit(1)
         return

@@ -140,6 +140,7 @@ def compare(root, profile, samples, extra):
     assert all(p.stat().st_mtime_ns == stamp for p, stamp in stamps.items())
     data["sizes"] = {p.name: p.stat().st_size for p in addon.glob("lib*.dylib")}
     godot = output("mise", "which", "godot")
+    subprocess.run([godot, "--headless", "--path", project, "--import"], check=True)
     result = subprocess.run(["/usr/bin/time", "-l", godot, "--headless", "--path", project,
                              "--fixed-fps", "60", "--script", "check_platformer.gd"],
                             capture_output=True, text=True, check=True)

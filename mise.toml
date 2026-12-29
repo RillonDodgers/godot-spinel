@@ -10,7 +10,7 @@ run = "python3 -B build.py"
 [tasks.play]
 description = "Build and play the demo"
 depends = ["build"]
-run = "godot --path demo"
+run = ["godot --headless --path demo --import", "godot --path demo"]
 
 [tasks.editor]
 description = "Build and open the demo in Godot"

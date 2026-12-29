@@ -15,7 +15,8 @@ def scenes(display):
         root = Path(temp)
         project = copy_project(root, fixtures=True)
         subprocess.run(DRIVER, cwd=root, check=True)
-        for script in ("check_exports.rb", "check_bindings.rb", "check_animation.gd",
+        subprocess.run(["mise", "exec", "--", "godot", "--headless", "--path", project, "--import"], check=True)
+        for script in ("check_inventory.gd", "check_exports.rb", "check_bindings.rb", "check_animation.gd",
                        "check_resources.gd", "check.rb", "check_stream.rb"):
             run(project, "--script", script)
         for fps in (30, 60, 120):

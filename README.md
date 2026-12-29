@@ -30,7 +30,7 @@ Both Play and the editor build automatically. Use `mise tasks` to list the comma
 
 ## Try the demos
 
-Run `mise run play` or open the project with `mise run editor` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect yellow squares and avoid red blocks. Hitting red returns you to the beginning of that section with your score intact. The white rectangle is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
+Run `mise run play` or open the project with `mise run editor` and press F5. The default scene is `platformer.tscn`. Move with **Left/Right** and jump with **Space**. Jump up through green platforms, collect coins and ingots, and avoid red spikes. Hitting spikes returns you to the beginning of that section with your score and inventory intact. The robot is a CharacterBody2D. Its movement, gravity and jump logic live in `demo/platform_player.rb`.
 
 Open `main.tscn` and press F6 for the original Ruby counter.
 
@@ -99,7 +99,7 @@ Use `speed` to read a property and `self.speed = 400.0` to change it at runtime.
 | Scene | Node | Properties |
 | --- | --- | --- |
 | `platformer.tscn` | Player | Speed, Jump Force, Gravity |
-| `platformer.tscn` | Platformer | Platform Spacing, Platform Height, Platforms Per Section, Score Prefix |
+| `platformer.tscn` | Platformer | Platform Spacing, Platform Height, Platforms Per Section, Spawn Ingots, Score Prefix |
 | `coin.tscn` | Coin | Coin Value |
 | `hazard.tscn` | Hazard | Restart From Start |
 
@@ -123,7 +123,9 @@ Node2D supports `global_translate`, `apply_scale`, `look_at` and `get_angle_to`.
 
 ## Signals and scrolling terrain
 
-The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins. The live scene count is bounded. The score history stores one key per pickup for the life of the run.
+The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins and ingots. The live scene count is bounded. The pickup history stores one key per pickup for the life of the run.
+
+The three HUD slots show the iron, copper and gold stacks in a per-run Ruby `Inventory` (`demo/lib/inventory.rb`). Each `Ingot` reports a stable section and platform key to `Platformer`, which adds one item and updates its label. The 32×32 icons share a horizontal sheet in `demo/textures/ingots.png`, exported in that order from `art/ingots.aseprite`. Disable **Spawn Ingots** to play the coin-only route.
 
 Ruby scripts can connect blocks to their own generated signals. The hazard can call the player directly:
 

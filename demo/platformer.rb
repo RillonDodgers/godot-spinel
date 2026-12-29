@@ -1,10 +1,15 @@
+require_relative "lib/inventory"
+
 class Platformer < Godot::Node2D
   export :platform_spacing, default: 250
   export :platform_height, default: 108
   export :platforms_per_section, default: 4
+  export :spawn_ingots, default: true
   export :score_prefix, default: ""
 
   def initialize
+    @inventory = Inventory.new
+    @metals = ["Iron", "Copper", "Gold"]
     @sections = {}
     @collected = {}
     @center = -1
@@ -30,6 +35,13 @@ class Platformer < Godot::Node2D
     return if @collected[key]
     @collected[key] = true
     @score += value
+  end
+
+  def collect_ingot(key, metal)
+    return if @collected[key]
+    @collected[key] = true
+    @inventory.add(metal)
+    get_label("HUD/Inventory/#{metal}").set_text(@inventory.count(metal).to_s)
   end
 
   def stream(center)
@@ -74,6 +86,13 @@ class Platformer < Godot::Node2D
       section.spawn_scene("res://platform.tscn", "Platform#{step}", x, y)
       unless @collected[index * 1280 + x]
         section.spawn_scene("res://coin.tscn", "Coin#{step}", x, y - 44)
+      end
+      next unless spawn_ingots
+      key = "ingot:#{index}:#{step}"
+      unless @collected[key]
+        frame = (index * count + step) % @metals.length
+        ingot = section.spawn_scene("res://ingot.tscn", "Ingot#{step}", x + 54, y - 36)
+        ingot.configure(key, @metals[frame], frame)
       end
     end
     section.spawn_scene("res://hazard.tscn", "Hazard", 800 + seed, 520)

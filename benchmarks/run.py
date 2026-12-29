@@ -141,6 +141,10 @@ class BenchmarkProject:
         for path in self.project.glob("*.tscn"):
             if path.stem not in ("platformer", "platform", "coin", "hazard", "section"):
                 path.unlink()
+            elif self.language == "rb" and path.stem == "platformer":
+                # Keep the same coin-only workload as the GDScript and C# fixtures.
+                path.write_text(path.read_text().replace('script = ExtResource("2_world")',
+                                                         'script = ExtResource("2_world")\nspawn_ingots = false'))
             elif self.language != "rb":
                 scene = path.read_text()
                 for old in ("coin", "hazard", "platform_player", "platformer"):

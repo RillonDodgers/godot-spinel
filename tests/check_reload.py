@@ -18,6 +18,7 @@ class ReloadCheck:
     def main(self):
         self.build_variants()
         self.build_incompatible_library()
+        subprocess.run(["mise", "exec", "--", "godot", "--headless", "--path", self.project, "--import"], check=True)
         run(self.project, "--script", str(Path("tests/reload/swap.gd").resolve()))
         assert not list(self.addon.glob(".spinel-*"))
 

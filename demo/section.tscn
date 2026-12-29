@@ -10,5 +10,13 @@ position = Vector2(640, 630)
 shape = SubResource("Box")
 
 [node name="Face" type="Polygon2D" parent="."]
-color = Color(0.09, 0.78, 0.27, 1)
+color = Color(0.11, 0.10, 0.21, 1)
 polygon = PackedVector2Array(0, 540, 1280, 540, 1280, 720, 0, 720)
+
+[node name="Rim" type="Polygon2D" parent="."]
+color = Color(0.19, 0.51, 0.51, 1)
+polygon = PackedVector2Array(0, 540, 1280, 540, 1280, 550, 0, 550)
+
+[node name="Grass" type="Polygon2D" parent="."]
+color = Color(0.49, 0.93, 0.69, 1)
+polygon = PackedVector2Array(0, 540, 1280, 540, 1280, 545, 0, 545)
