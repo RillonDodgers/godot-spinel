@@ -2,6 +2,7 @@
 ruby = "4.1.0"
 spinel = "2026.12.22.1"
 godot = "4.8-stable"
+uv = "0.14.0"
 "gem:rufo" = "0.18.2"
 "pipx:clang-format" = "23.1.8"
 
