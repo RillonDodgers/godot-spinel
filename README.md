@@ -126,7 +126,7 @@ Node2D supports `global_translate`, `apply_scale`, `look_at` and `get_angle_to`.
 
 The 1280×720 playfield has a continuous 180-pixel floor. `demo/platformer.rb` builds deterministic sections as you move, keeping the current section and up to two neighbors on each side. Backtracking regenerates the platforms and skips collected coins and ingots. The live scene count is bounded. The pickup history stores one key per pickup for the life of the run.
 
-The three HUD slots show the iron, copper and gold stacks in a per-run Ruby `Inventory` (`demo/lib/inventory.rb`). Each `Ingot` reports a stable section and platform key to `Platformer`, which adds one item and updates its label. The 32×32 icons share a horizontal sheet in `demo/textures/ingots.png`, exported in that order from `art/ingots.aseprite`. Disable **Spawn Ingots** to play the coin-only route.
+The three HUD slots show the iron, copper and gold stacks in a per-run Ruby `Inventory` (`demo/lib/inventory.rb`). Each `Ingot` reports a stable section and platform key to `Platformer`, which adds one item and updates its label. The pickups and HUD share the Polygon2D scene `demo/ingot_icon.tscn`. Each pickup uses the tint of its matching HUD icon. Disable **Spawn Ingots** to play the coin-only route.
 
 Ruby scripts can connect blocks to their own generated signals. The hazard can call the player directly:
 

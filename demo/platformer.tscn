@@ -3,7 +3,7 @@
 [ext_resource type="Script" path="res://platform_player.rb" id="1_player"]
 [ext_resource type="Script" path="res://platformer.rb" id="2_world"]
 
-[ext_resource type="Texture2D" path="res://textures/ingots.png" id="3_items"]
+[ext_resource type="PackedScene" path="res://ingot_icon.tscn" id="3_items"]
 
 [sub_resource type="Gradient" id="Dusk"]
 colors = PackedColorArray(0.105, 0.12, 0.247, 1, 0.38, 0.34, 0.57, 1, 0.98, 0.61, 0.43, 1)
@@ -124,13 +124,9 @@ offset_right = 140.0
 offset_bottom = 72.0
 color = Color(0.06, 0.055, 0.13, 0.86)
 
-[node name="Icon" type="Sprite2D" parent="HUD/Inventory/IronSlot"]
-texture_filter = 1
+[node name="Icon" parent="HUD/Inventory/IronSlot" instance=ExtResource("3_items")]
+modulate = Color(0.75, 0.86, 1, 1)
 position = Vector2(34, 36)
-scale = Vector2(2, 2)
-texture = ExtResource("3_items")
-hframes = 3
-frame = 0
 
 [node name="Name" type="Label" parent="HUD/Inventory/IronSlot"]
 offset_left = 66.0
@@ -151,13 +147,9 @@ offset_right = 286.0
 offset_bottom = 72.0
 color = Color(0.06, 0.055, 0.13, 0.86)
 
-[node name="Icon" type="Sprite2D" parent="HUD/Inventory/CopperSlot"]
-texture_filter = 1
+[node name="Icon" parent="HUD/Inventory/CopperSlot" instance=ExtResource("3_items")]
+modulate = Color(1, 0.56, 0.32, 1)
 position = Vector2(34, 36)
-scale = Vector2(2, 2)
-texture = ExtResource("3_items")
-hframes = 3
-frame = 1
 
 [node name="Name" type="Label" parent="HUD/Inventory/CopperSlot"]
 offset_left = 66.0
@@ -178,13 +170,9 @@ offset_right = 432.0
 offset_bottom = 72.0
 color = Color(0.06, 0.055, 0.13, 0.86)
 
-[node name="Icon" type="Sprite2D" parent="HUD/Inventory/GoldSlot"]
-texture_filter = 1
+[node name="Icon" parent="HUD/Inventory/GoldSlot" instance=ExtResource("3_items")]
+modulate = Color(1, 0.84, 0.23, 1)
 position = Vector2(34, 36)
-scale = Vector2(2, 2)
-texture = ExtResource("3_items")
-hframes = 3
-frame = 2
 
 [node name="Name" type="Label" parent="HUD/Inventory/GoldSlot"]
 offset_left = 66.0

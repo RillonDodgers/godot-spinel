@@ -90,9 +90,9 @@ class Platformer < Godot::Node2D
       next unless spawn_ingots
       key = "ingot:#{index}:#{step}"
       unless @collected[key]
-        frame = (index * count + step) % @metals.length
+        metal = @metals[(index * count + step) % @metals.length]
         ingot = section.spawn_scene("res://ingot.tscn", "Ingot#{step}", x + 54, y - 36)
-        ingot.configure(key, @metals[frame], frame)
+        ingot.configure(key, metal, get_node_2d("HUD/Inventory/#{metal}Slot/Icon").modulate)
       end
     end
     section.spawn_scene("res://hazard.tscn", "Hazard", 800 + seed, 520)

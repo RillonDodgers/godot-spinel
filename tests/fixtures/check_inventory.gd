@@ -20,12 +20,20 @@ func run() -> void:
     var hud = world.get_node("HUD/Inventory")
     var metals = ["Iron", "Copper", "Gold"]
     await ticks()
+    var tints = []
     for metal in metals:
+        var icon = hud.get_node(metal + "Slot/Icon")
+        if not check(icon.get_node("Top") is Polygon2D, "polygon icon " + metal): return
+        if not check(icon.modulate not in tints, "distinct tint " + metal): return
+        tints.append(icon.modulate)
         if not check(hud.get_node(metal).text == "0", "initial " + metal): return
     for step in 4:
         var pickup = world.get_node("Section0/Ingot%d" % step)
         var metal = metals[step % 3]
-        if not check(pickup.get_node("Icon").frame == hud.get_node(metal + "Slot/Icon").frame, "icon"): return
+        var pickup_icon = pickup.get_node("Icon")
+        var hud_icon = hud.get_node(metal + "Slot/Icon")
+        if not check(pickup_icon.scene_file_path == hud_icon.scene_file_path, "shared icon"): return
+        if not check(pickup_icon.modulate.is_equal_approx(hud_icon.modulate), "tint " + metal): return
         player.position = pickup.global_position
         player.velocity = Vector2.ZERO
         await ticks()
