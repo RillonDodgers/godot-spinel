@@ -20,7 +20,7 @@ The [native builder](../src/build_native.rb) stages each link. On Windows it ret
 
 Run the [source build prerequisites](../README.md#first-build-on-apple-silicon-or-linux-x86-64) or [Windows setup](../README.md#run-the-demo-on-windows-x64) on each native host. Use separate checkouts, dependency installations and caches. On WSL keep the Linux checkout under the Linux home directory. Only the final ZIPs and checksums are portable release files.
 
-[Binding generation](../lib/build/bindings.rb) prepares the default 2D profile and export rules for the [native bridge](../lib/build/bridge.rb). Changing the profile requires matching bridge and metadata. The [packager](../lib/build/packaging.rb) stages an explicit list under `addons/godot_spinel/`.
+[Binding generation](../lib/build/bindings.rb) prepares all runtime nodes and export rules for the [native bridge](../lib/build/bridge.rb). Install the bridge and matching SDK together. The [packager](../lib/build/packaging.rb) stages an explicit list under `addons/godot_spinel/`.
 
 - `plugin.gd`, `plugin.cfg` and `spinel.gdextension` include both UID sidecars. The descriptor selects one editor architecture and bounds compatibility to 4.8.
 - `sdk/.gdignore` hides the driver, manifest, native inputs, Ruby support and bindings from Godot. The descriptor remains visible.
@@ -52,7 +52,7 @@ For a desktop release check, extract into an unrelated project, enable Spinel Bu
 
 ## 5. Release
 
-Set `Build::SDK::VERSION` in [sdk.rb](../lib/build/sdk.rb) to the SemVer version, such as `1.0.0-alpha.1`. Commit the change and tag that commit with the matching annotated tag, such as `v1.0.0-alpha.1`. Give each new alpha its own number and tag.
+Set `Build::SDK::VERSION` in [sdk.rb](../lib/build/sdk.rb) to the SemVer version, such as `1.0.0-alpha.2`. Commit the change and tag that commit with the matching annotated tag, such as `v1.0.0-alpha.2`. Give each new alpha its own number and tag.
 
 Pushing the tag starts the [release workflow](../.github/workflows/release.yml). It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
 

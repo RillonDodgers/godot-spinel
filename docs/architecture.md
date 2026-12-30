@@ -12,7 +12,9 @@ The repository driver prepares the bridge, bindings and SDK under a maintainer l
 
 ## Test isolation
 
-[The runner](../tests/run.rb) loads Minitest cases from `tests/unit/` and starts integration suites in separate Ruby processes. Each optional binding profile has its own process. [Test helpers](../lib/tests/) manage temporary projects and check the results of Godot scripts. Each scene check has a named test and runs in a fresh Godot process. The suite builds and imports its project once.
+[The runner](../tests/run.rb) loads Minitest cases from `tests/unit/` and starts integration suites in separate Ruby processes. The node matrix uses one build and one Godot process. A separate inventory walks the children of Node in the API dump. It checks the generated metadata and emits explicit Ruby assertions before compilation. The runner compares the expected class names with the results to detect missing or repeated checks. The headless run identifies the XR-only constructor separately.
+
+For a small edit, run `mise run unit` or `mise run focus runtime`. The focused runner keeps a locked fixture cache in `build/test-scenes`. The full run isolates module swaps, cache mutation, export and other destructive checks in temporary projects. [Test helpers](../lib/tests/) manage temporary projects and check the results of Godot scripts. Each scene check has a named test and runs in a fresh Godot process. The suite builds and imports its project once.
 
 [Unit fixtures](../tests/support/) construct small Godot API records in Ruby. Keep these helpers outside `tests/fixtures/`, which is copied into the compiled demo. The [offline package project](../lib/tests/package_project.rb) installs the [sample game](../tests/package/game/) separately to exercise Unicode filenames and nested helpers.
 
@@ -30,49 +32,31 @@ Windows replaces locked gameplay DLLs between runs and disables the watcher. On 
 
 ## Binding generation
 
-`build.rb` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
+The first build dumps Godot's API to `build/extension_api.json`. The build refreshes the dump after `mise.toml` changes. Delete the JSON to force a refresh.
 
-| Source | Responsibility | Generated files |
-| --- | --- | --- |
-| `src/selection.rb`, `src/candidates.rb` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
-| `src/bindings.rb` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
-| `src/binding_rbs.rb` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
-| `src/api_coverage.rb` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
-| `lib/build/bindings.rb` | Prepare bridge metadata and publish the index after all outputs are ready | `binding-names.json`, `fingerprint.h`, `export_rules.inc` |
-| `src/generate.rb` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
-| `src/exports.rb` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
+| Source | Responsibility |
+| --- | --- |
+| [selection.rb](../src/selection.rb) | Limit godot-cpp compilation to the bridge's native dependencies |
+| [catalog.rb](../src/catalog.rb) | Walk core classes, collect enums, derive the node hierarchy and assign numeric method slots |
+| [runtime_bindings.rb](../src/runtime_bindings.rb) | Emit the native table, public RBS, compiler pins, wrapper index and coverage report |
+| [runtime_source.rb](../src/runtime_source.rb) | Generate concrete factories, named wrappers, value conversions and script delegates |
+| [generate.rb](../src/generate.rb) | Compile the script inventory, attachment dispatch and Inspector accessors |
+| [variant_bridge.h](../src/variant_bridge.h) | Resolve versioned Godot MethodBinds and marshal each call |
+| [bindings.rb](../lib/build/bindings.rb) | Publish reserved names and matching SDK and native fingerprints |
 
-`SPINEL_PROFILE` selects a named set of families in `src/selection.rb`. The resolver expands descendant selectors in sorted order and includes intermediate node classes so inherited methods are callable. The 18 demo targets retain their original nine typed helpers. Added scene classes get path lookups on Node and SceneTree. Singleton receivers get class methods. `BASES` remains the lifecycle allowlist.
+The project compiler scans source identifiers and emits direct methods for all matching receivers. Concrete return classes remain available even if gameplay never names them. Only explicitly named classes need their own zero-argument allocation path. Other wrappers inherit the existing-ID path. Direct calls in Ruby compile to numeric slots. The host follows the native class's ancestors and caches the matching Godot method bind. Godot supplies omitted defaults. Indexed properties insert the declared index. A native property with a private accessor uses the generated property name.
 
-The generator reserves the selected helper names in discovery and Inspector validation. For example, expanded builds reserve `get_line_edit(path)` even on SpinBox. Native dependencies include the permanent bridge, class ancestors and owners of enums used by emitted signatures. The profile includes native-only dependencies without exposing their methods in Ruby. Coverage uses the same resolution without running the formatters or compiler.
+Each call owns a stack of Variants. Ruby releases its frame in `ensure`. A synchronous signal can reenter Ruby and consume its own arguments without overwriting the outer call. Native values include packed and typed arrays, dictionaries, math types and opaque RID, Callable and Signal handles. The depth limit rejects cyclic containers. Public signatures live in `bindings.rbs`. Only the tested integer getter subset feeds the pinned compiler via `spinel.rbs`.
 
-The binding cache records the selected profile. The build compares generated JSON with the profile used by each debug or release archive and the currently generated godot-cpp headers. Switching profiles invalidates the affected outputs. The watch path rejects bridge changes. Restart the editor when changing selections.
-
-Discovery and emission share the conversions in `TYPES`. Properties reuse validated accessor methods. Generated calls resolve a non-owning instance ID and check its native type. Vector2 arguments cross as two numbers. Ruby copies returned values immediately from a reusable buffer.
-
-Enums and flags retain their declared names through discovery. The native wrappers convert signed 64-bit values to the exact C++ enum or `BitField<T>`. A property declared as int may use a named getter when its setter agrees. Inherited getters must be enabled and visible. Rect2 and Transform2D cross as four and six scalar components respectively. Their Ruby constructors copy each Vector2.
-
-[`tests/integration/test_rbs.rb`](../tests/integration/test_rbs.rb) validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
-
-Rufo and clang-format run when the API, generator, formatter pins or style files change. Only changed outputs are rewritten. The script digest includes helpers, renames and deletions outside addons and hidden directories. Plain helpers stay out of the attachment registry.
-
-Spinel 2026.12.22.1 rejects `--incremental` with `--ext-init`. To reduce the work on each save, the generator records wrapper bodies, FFI declarations and property dependencies in `wrappers.json` before formatting. The public `bindings.rb`, both RBS files and the native bridge still cover the selected profile.
-
-The entry point imports `compiled.rb`. This file keeps class declarations, value types, enums and identity helpers. It includes every matching receiver for names in gameplay, helpers, dispatch and `src/game.rb`. A property pulls in its getter and setter, including inherited accessors. Looking for identifiers in strings and comments can keep extra wrappers. Dynamic lookup markers such as `public_send` and `respond_to?` in project sources retain all wrappers. Keep helpers in the scanned project tree and use literal `require_relative` paths. This selection does not add reflection support to Spinel.
-
-An unchanged build checks script paths and contents before parsing. `scripts.sha256` marks successful generation for the current binding metadata. The separate `ruby-sources.sha256` changes only with project sources, so reformatting identical bindings leaves the compiler cache valid.
-
-The build caches bindings, native objects and a macOS precompiled header. Independent native work overlaps Ruby compilation. The maintainer build links the bridge first. The SDK stages gameplay and checks the script revision before publishing. Unix uses an atomic rename. Windows moves the previous DLL aside, restores it on failure and retries cleanup on subsequent builds.
+The generator compares script paths and contents before parsing again. `scripts.sha256` marks successful generation for the binding metadata. `ruby-sources.sha256` changes only with project sources. The builder caches native objects and a macOS precompiled header, and overlaps independent native work with Ruby compilation.
 
 ## Script instances and signals
 
-`src/ruby.cpp` registers the language, loads scripts and dispatches callbacks. Editor placeholders read Inspector declarations from source. Keep their declaration pattern and inherited name exclusions in sync with `src/exports.rb`. Runtime instances use compiled accessors. Scene files store overrides.
+`src/ruby.cpp` reads the Inspector declarations from source in editor placeholders. At runtime the bridge checks that the actual node derives from the requested script base. The template selects the concrete class. For a script on a broader ancestor, generated modules provide missing native calls below Ruby methods in the lookup chain. An override can call `super`. Attachment registration shares a typed path with lookup so the compiler includes script classes in its dispatch tables.
 
-`src/game.rb` and `src/ruby.cpp` provide handwritten Node, Label and SceneTree helpers. Ruby registries retain one script instance per attachment. `Godot.resolve_node_2d` reuses that instance for spawned scenes and signal arguments. Generated lookups on Node and SceneTree call `gs_child_id` with the receiver ID, its relative path, the child path and the expected native class. A zero ID maps to `nil`. Ruby returns a compatible registered instance or binds a fresh wrapper to the ID. Rebinding it would reset its connections. Relative lookups use the receiver’s native ID even when another script makes the call.
+One registry in each gameplay module resolves IDs to live wrappers and scripts. Detachment removes the script from future lookups. Existing references still point to the native ID. Signal handlers live in Ruby arrays on the owning script. A bound token routes each native signal through a dedicated frame with zero to five arguments. Multiple blocks share one connection. A separate source leaving the tree disconnects its subscriptions. Detach disconnects the owner's remaining connections.
 
-Each attached script holds its signal blocks in GC-traced Ruby objects. Godot binds a slot number to a method on the owner. The bridge dispatches event 5 with that slot and an optional Node2D instance ID. Each connection records the source ID separately. A child’s `tree_exiting` disconnects its callables and dispatches event 6 to clear the corresponding Ruby slots for reuse. Detach disconnects surviving sources and removes the script from both registries.
-
-Node and Control arguments are resolved through ObjectDB. Ruby checks non-null arguments before passing IDs, and generated C++ casts again before use. Texture2D and KinematicCollision2D returns acquire one native `Ref<RefCounted>` per ID in the active attachment. `release` drops that hold early. Otherwise the attachment destructor releases it, even if the Ruby wrapper was collected earlier. Passing a wrapper to another script does not transfer ownership. The reload test runs a texture weak-reference check and a physics collision before each scene replacement.
+`src/module_gc.c` inserts a guarded trace step in a private build of the pinned collector before sweep. The source in the installed runtime stays unchanged. At collection time, `src/lifetime.h` follows actual parent links. A detached Ruby-created root defines a group. A live member preserves the whole group, including script state. Tracing drains marks until references between groups stop adding live objects. Unreachable branches and native references are retired after the outermost callback. The host checks the current parent again before queueing a free. Borrowed trees follow Godot ownership. A final collection at last detach releases native references before a module swap.
 
 ## Reload during Play
 

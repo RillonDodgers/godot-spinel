@@ -16,6 +16,14 @@ Use **Godot 4.8 stable** and the ZIP matching your Windows x86_64, Linux x86_64 
 3. Extract into the folder containing `project.godot`. Keep `addons/godot_spinel` intact. Enable **Spinel Build** in **Project Settings → Plugins**. Restart the editor once if Ruby is missing from Attach Script.
 4. If the desktop cannot find mise, configure the absolute executable path under **Editor Settings → Spinel → Build → Mise Path**. A custom MSYS2 installation also needs `SPINEL_MSYS2_ROOT` in the editor environment.
 
+## Upgrading from alpha.1
+
+Close Godot and replace the entire addon folder. The gameplay ABI changed. Remove any `SPINEL_PROFILE` setting. Use `get_node(path)` for required nodes and `get_node_or_null(path)` when absence is expected. These replace typed lookups such as `get_label`. Missing required paths raise. The optional form returns `nil`.
+
+All runtime node classes are available. The script template uses the selected node's concrete class. A compatible ancestor works for reusable scripts. Native calls and Ruby methods share one instance, and a Ruby override can call `super` to reach Godot. Keep calls explicit so Spinel can determine the bindings at build time.
+
+Create nodes and resources with `.new`. For example, assign `Godot::BoxMesh.new` to a new `Godot::MeshInstance3D`, then call `add_child`. Ruby keeps detached branches it creates alive while you reference any node in the branch. Parented nodes follow Godot lifetime rules. Nodes borrowed from Godot remain borrowed. Resources retain native references. Use `queue_free` for explicit node deletion.
+
 ## First script
 
 Attach a Ruby script named `player.rb` to a Node2D. Save the scene as your main scene. Use one distinct Godot subclass per attached file.

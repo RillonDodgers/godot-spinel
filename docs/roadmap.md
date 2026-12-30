@@ -1,52 +1,20 @@
-# Milestone 13 — Godot collections and Variant
+# Godot Spinel roadmap
 
-Let Ruby gameplay scripts edit paths, iterate over child nodes and exchange structured data with Godot through generated bindings.
+The two milestones each end in one prerelease. Conventional commits divide the work within a milestone.
 
-**Next up · 13.1** Measure which conversions unlock the most usable API. Use the results and implementation dependencies to confirm or reorder steps 13.2–13.5.
+## 1.0.0-alpha.2 · Runtime node API
 
-## 13.1 — Rank coverage gains
+The [coverage report](coverage.md) accounts for Node, its 267 runtime descendants, their declared members and exclusions. The public API includes construction, concrete object lookup, compatible ancestor scripts, Ruby overrides with native `super`, native property access, multi-argument signals and the supporting types. The [addon guide](addon.md) covers migration from typed helpers.
 
-Extend [coverage discovery](../src/api_coverage.rb) to model each conversion alone and in combination. Count newly eligible methods and properties once per declaration. Separate gains on accessible receivers from those requiring more bindings.
+The [generator and bridge](architecture.md#binding-generation) share a catalog. Build-time Ruby assertions check the node inventory. Focused integration checks cover script identity, value conversion, resource retention, detached hierarchies, reload and the packaged API. API coverage measures availability. It does not certify every engine behavior.
 
-**Pass when** `mise run coverage` produces a deterministic ranking for both profiles, names representative APIs and explains remaining blockers without changing the enabled API.
+## 1.0.0-alpha.3 · Correctness
 
-## 13.2 — Packed arrays
+- Generate safe getter, setter and method round trips by binding rule. Compare results with independent Godot observations. Isolate calls that mutate global state or depend on a renderer, device or running scene.
+- Check numeric boundaries, malformed values, Unicode, nested collections, enum and bitfield semantics, omitted arguments and signal reentrancy. Add focused fixtures for distinct failures.
+- Stress cross-script identity, borrowed and detached hierarchies, ownership changes from Godot, resource counts, long sessions and reload. Track leaks and stale IDs.
+- Keep failed cases independently reproducible. Compare cold builds, small edits and full suite times against the alpha.2 measurements. Investigate regressions before expanding the matrix.
 
-Start with `PackedVector2Array` and `PackedStringArray`. Convert Ruby arrays in both directions and document copy semantics.
+## Release checks
 
-**Pass when** compiled Ruby can update a Line2D path and round-trip strings. Verify native values, empty arrays, Unicode, independent copies and invalid elements.
-
-## 13.3 — Typed arrays
-
-Support typed collections, starting with `Array[Node]` returned by `get_children`. Preserve script identity and borrowed node lifetimes.
-
-**Pass when** Ruby can iterate over children in scene order, recognize attached scripts and handle empty results. Test wrong types and freed nodes across GC and scene replacement.
-
-## 13.4 — Variant conversion
-
-Define an explicit conversion table for `nil`, booleans, integers, floats, strings and supported Godot values. Specify how unsupported values fail.
-
-**Pass when** each supported type round-trips through a real Godot API. Unsupported values raise a clear error without leaking references or silently changing types.
-
-## 13.5 — Dictionaries and mixed collections
-
-Map Godot dictionaries to Ruby hashes and support mixed arrays through the Variant conversions. Define key types, nesting limits and cycle handling.
-
-**Pass when** Ruby and Godot agree on nested values, empty collections, missing keys and explicit `nil`. Test invalid keys, cycles and cleanup after conversion errors.
-
-## 13.6 — Demo and verification
-
-Build a small Ruby scene that draws a path, visits child nodes and exchanges structured data with Godot. Check generated Ruby and RBS agreement for both profiles.
-
-**Pass when** the [regression suite](../README.md#run-the-tests) passes and the report compares coverage, [compile and reload latency](../benchmarks/compilation.md), [runtime cost and allocations](../benchmarks/README.md) for representative collection sizes.
-
-## Later work
-
-- Extend object lifetimes, resource loading and signal arguments.
-- Add 3D math and gameplay bindings.
-- Broaden Spinel signature imports and improve Ruby debugging and editor tooling.
-- Add Windows and Linux export templates separately from editor packages.
-- Investigate safe Windows live reload and module teardown.
-- Verify macOS distribution signing, notarization and additional host architectures.
-- Profile vector allocation, signal fan-out and rendered frame pacing.
-- Keep live instance migration deferred.
+Run `mise run coverage` and `mise run feedback`. Aim for warm medians under 5 seconds for unit tests and 15 seconds for a targeted integration edit. Record cold results separately. Set the SDK version, run `mise run test` and `mise run test-package`, and review all skips. Follow the [packaging guide](packaging.md) to tag the tested commit. Verify the prerelease and all three archives and checksums.

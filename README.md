@@ -34,7 +34,7 @@ mise install
 mise run play
 ```
 
-Both Play and the editor build automatically. Use `mise tasks` to list the commands. Close Godot before cleaning or switching profiles and restart it after updating the native bridge.
+Both Play and the editor build automatically. Use `mise tasks` to list the commands. Close Godot before cleaning and restart it after updating the native bridge.
 
 | Command | Result |
 | --- | --- |
@@ -93,7 +93,7 @@ Automatic reload requires an editor Play session with the debugger connected, a 
 
 The Spinel Build plugin sets two-space indentation for `.rb` tabs in Godot’s script editor. You can leave **Convert Indent on Save** enabled. GDScript keeps your editor settings.
 
-1. Select a Control, Node2D, Area2D or CharacterBody2D without a script, then choose Attach Script and select Ruby.
+1. Select a runtime node without a script, then choose Attach Script and select Ruby.
 2. For CharacterBody2D, load `res://platform_player.rb` and add a collision shape. For Node2D, load `res://player.rb`. For Control, enter `res://main.rb` and click Load. Give the Control a Label child named `Label`.
 3. To create a new script, use a new path such as `res://status.rb` and click Create. Keep the generated class name unique and put your code in `_ready`, `_process(delta)` or `_physics_process(delta)`.
 4. Save the script and scene. Use F5 or `mise run play` to build and run the saved changes.
@@ -165,23 +165,24 @@ class Hazard < Godot::Area2D
 end
 ```
 
-Signal arguments, `get_node_2d(path)` and `spawn_scene(...)` return the existing Ruby script instance when one is attached. For example, `get_node_2d("Player").speed = 180.0` changes the live player's exported property. Nodes without a Ruby attachment get a native `Godot::Node2D` wrapper. Fresh lookups reflect script changes. The generic `get_node(path)` helper still returns a path-based Node reference.
-
-Use `get_control`, `get_label`, `get_camera_2d`, `get_sprite_2d`, `get_animated_sprite_2d`, `get_base_button`, `get_button` and `get_timer` for more specific bindings. Like `get_node_2d`, these resolve relative to the receiver and return `nil` for a missing, freed or wrong-type node. A compatible Ruby attachment is reused. If the script declares a broader base, the lookup returns a typed wrapper for the same native ID and leaves the script connected.
+Use `get_node(path)` for required children and `get_node_or_null(path)` for optional children. A missing required node raises `RuntimeError`. The optional form returns `nil`. Both resolve paths relative to the receiver. On a SceneTree script, paths start at the root window.
 
 ```ruby
-get_label("HUD/Score").set_text(score.to_s)
-get_camera_2d("Player/Camera").zoom = Godot::Vector2.new(2.0, 2.0)
-get_sprite_2d("Player/Sprite").flip_h = true
+get_node("HUD/Score").text = score.to_s
+camera = get_node_or_null("Player/Camera")
+camera.zoom = Godot::Vector2.new(2.0, 2.0) if camera
+get_node("Player/Sprite").flip_h = true
 ```
+
+Lookups, method returns and signal arguments reuse the attached Ruby instance. You can call `get_node("Player").respawn(false)` and read its native `position` through the same object. An unscripted node resolves to its concrete Godot class.
 
 Open `animation.tscn` and press F6 to try a child button, AnimatedSprite2D and one-shot timer. The attached Ruby script owns the blocks. A child leaving the tree disconnects its subscriptions. Connect again if you add it back.
 
 ```ruby
 def _ready
-  sprite = get_animated_sprite_2d("Sprite")
-  timer = get_timer("Timer")
-  get_base_button("Play").pressed.connect do
+  sprite = get_node("Sprite")
+  timer = get_node("Timer")
+  get_node("Play").pressed.connect do
     sprite.play
     timer.start
   end
@@ -189,42 +190,48 @@ def _ready
 end
 ```
 
-The bridge accepts zero arguments or one Node2D or Area2D argument. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
+Blocks receive the arguments declared by Godot, including multi-argument signals. Multiple blocks share one native connection, which is removed on script detach or node destruction. See `demo/coin.rb` and `demo/hazard.rb` for gameplay examples.
 
 ## Binding coverage
 
-The [coverage report](benchmarks/compilation.md#coverage-and-correctness) tracks 18 classes in the default demo and 93 in the optional expanded build. Both include Input and Engine as singletons. Supported values include bool, int, float, String, StringName, Vector2, Vector2i, Vector3, Color, Rect2 and Transform2D. Composite getters return independent copies. Use `Godot::Rect2.new(position, size)` or `Godot::Transform2D.new(x_axis, y_axis, origin)` with Vector2 arguments.
+Alpha.2 exposes Node and all 267 runtime descendants from Godot 4.8. The [coverage report](docs/coverage.md) lists every class and separates native calls from virtual callbacks. Run `mise run coverage` to regenerate the inventory in `build/coverage.txt`. The complete public signatures are in `build/bindings.rbs` and in the packaged SDK.
 
-Enums and flags have scoped integer constants. Combine flags with `|`.
+**Migrating from alpha.1** — Remove `SPINEL_PROFILE`. Replace typed helpers such as `get_label` and `get_node_2d` with one of the two lookups above. To check for a specific type, use `is_a?` explicitly. Restart the editor after replacing the addon. The gameplay ABI changed.
 
-```ruby
-player.motion_mode = Godot::CharacterBody2D::MotionMode::MOTION_MODE_FLOATING
-jumping = Godot::Input.is_key_pressed(Godot::Key::KEY_SPACE)
-button.button_mask = Godot::MouseButtonMask::MOUSE_BUTTON_MASK_LEFT | Godot::MouseButtonMask::MOUSE_BUTTON_MASK_RIGHT
-```
-
-Node and Control references borrow native IDs. Texture2D and KinematicCollision2D results are retained by the script whose callback obtained them. Null results become `nil`. A freed or wrong-type argument raises `TypeError`. Each attachment holds one reference per distinct resource until detach. For frequent collision queries, call `hit.release` after reading the result to avoid accumulating resources. This drops the attachment's shared hold on that ID, including for other wrappers. Godot may still own the resource, for example through `sprite.texture`.
-
-The build writes the full generated declarations to `build/bindings.rbs`. Spinel imports the tested integer getter subset from `build/spinel.rbs`. See [signature validation](docs/architecture.md#binding-generation).
-
-Run `mise run coverage` to scan the full Godot class API without compiling. `build/coverage.txt` lists compatible and declared counts per class, enabled targets, type frequencies, and exclusion reasons. A compatible signature still needs a compiled class and a way to obtain its receiver. The report counts inherited members once at their declaration.
-
-### Choose a binding profile
-
-The default `demo` profile keeps builds small. For more UI, 2D and singleton bindings, close Godot and run `SPINEL_PROFILE=expanded mise run editor`. The editor inherits this selection for Play, reload and export. Use the same prefix for other tasks that need the expanded API. To return to the default, remove uses of optional APIs, close Godot and run `mise run editor` without the prefix.
+### Construct and manipulate nodes
 
 ```ruby
-get_progress_bar("HUD/Health").value = 75.0
-get_color_rect("HUD/Fill").color = Godot::Color.new(1, 0, 0, 1)
-get_ray_cast_2d("Ray").force_raycast_update
-Godot::InputMap.has_action("ui_left")
+class World < Godot::Node3D
+  def _ready
+    shape = Godot::BoxMesh.new
+    shape.size = Godot::Vector3.new(1.0, 2.0, 1.0)
+    cube = Godot::MeshInstance3D.new
+    cube.name = "Cube"
+    cube.mesh = shape
+    add_child(cube)
+  end
+end
 ```
 
-Edit `FAMILIES` and `PROFILES` in [selection.rb](src/selection.rb) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md). Run `SPINEL_PROFILE=expanded mise run coverage` to inspect exclusions for the expanded profile in `build/coverage.txt`.
+Ruby manages newly constructed, unparented nodes. Parenting transfers lifetime to the parent. Removing a Ruby-created root makes that branch eligible for collection again. A Ruby reference to any child keeps the detached hierarchy alive. Nodes obtained from Godot stay borrowed. Freeing a parent also frees its children, regardless of who created them. Use `queue_free` for explicit deletion. Resources use Godot reference counting.
+
+Generated scripts inherit the concrete node class. For a reusable script you can choose a compatible ancestor. Ruby methods take precedence. Calling `super` reaches the generated native method even when the concrete class supplies it.
+
+```ruby
+# Attach this reusable script to a Camera3D.
+class FollowCamera < Godot::Node3D
+  def make_current
+    puts "Selecting camera"
+    super
+  end
+end
+```
+
+Use `Godot::Vector3::Axis::AXIS_X` for a built-in enum and `Godot::Node::ProcessMode::PROCESS_MODE_DISABLED` for a class enum. Flags use integers. NodePath and StringName use strings. Arrays, packed arrays, typed arrays and dictionaries cross the bridge as Ruby arrays and hashes. Assign edited values back to the property. RID, Callable and Signal values can be passed back to the engine.
 
 ## Performance on Apple Silicon
 
-To measure compilation and save-to-first-tick latency on Apple Silicon, run `mise exec -- ruby benchmarks/profiles.rb` after the first build. See the [compilation report](benchmarks/compilation.md) for the profile comparison, sample counts and cache settings.
+To measure compilation and save-to-first-tick latency on Apple Silicon, run `mise exec -- ruby benchmarks/profiles.rb` after the first build. See the [compilation report](benchmarks/compilation.md) for the historical alpha.1 comparison. See the [alpha.2 test timings](benchmarks/alpha.2.md) and run `mise run feedback` to measure locally.
 
 After the first build and macOS template setup, run `mise run benchmark`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
 
@@ -234,19 +241,25 @@ The Ruby suites use Minitest. The full suite also uses the `rbs` gem and CLI. In
 
 | Command | What it runs |
 | --- | --- |
+| `mise run unit` | Fast generator and build rules without Godot |
+| `mise run focus bindings` | Cached scene check after a small edit |
+| `mise run focus runtime` | Script delegation, construction, conversions and ownership |
+| `ruby tests/run.rb --node Camera3D` | One generated constructor and identity check |
+| `ruby tests/run.rb --family Camera3D` | A class and all of its runtime descendants |
+| `mise run feedback` | First run and three warm samples, recorded in `build/test-times.json` |
 | `mise exec -- ruby tests/unit/test_packaging.rb` | Packaging rules without a native build or Godot |
 | `mise exec -- ruby tests/unit/test_packaging.rb -n test_checksum_uses_archive_basename_and_two_spaces` | One named Minitest case |
 | `mise run test` | Unit tests, build CLI checks, a build and the integration suites |
 | `mise run test-package` | Build the ZIP and test the extracted add-on in offline projects on any supported host |
 | `mise exec -- ruby tests/package.rb` | Test the existing ZIP without rebuilding it |
 
-Use Linux or Apple Silicon for the full suite because the project helper creates symlinks. Leave demo scenes at their checked-in defaults. The runner stops after a failing suite. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
+Use Linux or Apple Silicon for the full suite because the project helper creates symlinks. Leave demo scenes at their checked-in defaults. The runner stops after a failing suite. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, the generated node matrix and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
 
 Use `mise run test --display` to include the mouse mode check on a native display. The standalone export check runs on Apple Silicon when the Godot 4.8 macOS template is installed and requires an English editor UI. The runner reports skipped checks. See [test isolation](docs/architecture.md#test-isolation) for fixture and cache handling.
 
 ## Prototype limits
 
-Control, Label, Camera2D, Sprite2D, AnimatedSprite2D, BaseButton, Button, Timer, Node2D, Area2D and CharacterBody2D support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and explicit `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration and ordinary method definitions. Spinel validates syntax at build time. Additional object types, containers, Variant, arbitrary signal signatures, other export targets and debugging remain open.
+Runtime node scripts support `_ready`, `_process(delta)` and `_physics_process(delta)`. SceneTree supports `_initialize`, `_process(delta)` and `quit(code)`. Keep callbacks on the main thread. Each attachable file needs one uniquely named top-level subclass with a single-line declaration. Use direct method calls so Spinel can compile them. Other Godot virtual callbacks, editor-only classes and native pointer parameters are outside the alpha.2 binding surface. Alpha.3 will expand behavioral verification.
 
 ## Contributing
 
