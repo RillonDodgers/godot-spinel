@@ -4,14 +4,17 @@ class Main < Godot::Control
     @elapsed = 0.0
   end
 
+  def label
+    @label ||= get_node("Label")
+  end
+
   def _ready
-    @label = get_node("Label")
-    @label.text = "Hello from Ruby!"
+    label.text = "Hello from Ruby!"
   end
 
   def _process(delta)
     @frames += 1
     @elapsed += delta
-    @label.text = "Hello from Ruby!\nFrame #{@frames} · #{@elapsed.to_i}s"
+    label.text = "Hello from Ruby!\nFrame #{@frames} · #{@elapsed.to_i}s"
   end
 end

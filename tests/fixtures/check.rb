@@ -69,8 +69,8 @@ class Check < Godot::SceneTree
       end
       GC.start
       @second.set_script("res://main.rb")
-    when 8
-      unless @first_label.text.include?("Frame 7 ·") && @second_label.text.include?("Frame 2 ·")
+    when 9
+      unless @first_label.text.include?("Frame 8 ·") && @second_label.text.include?("Frame 3 ·")
         puts "FAIL: Reattaching did not reset the second counter: #{@second_label.text}"
         quit(1)
         return
