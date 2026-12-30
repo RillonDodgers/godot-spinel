@@ -21,7 +21,7 @@ module FocusedProject
     end
     if (edit = ENV["SPINEL_TEST_EDIT"])
       path = game / "check_bindings.rb"
-      path.write(path.read.gsub(/\b17\b/, (17 + Integer(edit)).to_s))
+      path.write(path.read.gsub(/(?<=z_index = )17|(?<=z_index != )17/, (17 + Integer(edit)).to_s))
     end
     Command.run(*Project::DRIVER, "editor", "--timing", chdir: root)
     game
