@@ -231,7 +231,7 @@ static void *open_game(const String &path) {
 #ifdef __APPLE__
 static constexpr const char *game_path = "res://addons/godot_spinel/libgame.dylib";
 #else
-static constexpr const char *game_path = "res://addons/godot_spinel/libgame.so";
+static constexpr const char *game_path = "res://.godot/spinel/libgame.so";
 #endif
 #endif
 
@@ -254,7 +254,7 @@ static Error load_game(const char *prepared = nullptr) {
 #ifdef SPINEL_STATIC_GAME
     const GameAPI *next = spinel_game();
 #elif defined(_WIN32)
-    String path = ProjectSettings::get_singleton()->globalize_path("res://addons/godot_spinel/libgame.dll");
+    String path = ProjectSettings::get_singleton()->globalize_path("res://.godot/spinel/libgame.dll");
     auto candidate = LoadLibraryExW(path.wide_string().get_data(), nullptr,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(GetProcAddress(candidate, "spinel_game")) : nullptr;
@@ -1033,14 +1033,14 @@ static void start(ModuleInitializationLevel level) {
     ResourceSaver::get_singleton()->add_resource_format_saver(saver);
     if (!Engine::get_singleton()->is_editor_hint()) {
 #ifndef SPINEL_STANDALONE
-        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Run mise run build.");
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Enable Spinel Build and press Play to rebuild.");
         auto *debugger = EngineDebugger::get_singleton();
         if (OS::get_singleton()->has_feature("editor") && debugger->is_active()) {
             debugger->register_message_capture("spinel", callable_mp(static_cast<RubyLanguage *>(language), &RubyLanguage::capture));
             watching = true;
         }
 #else
-        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize standalone Spinel gameplay.");
+        ERR_FAIL_COND_MSG(load_game() != OK, "Could not initialize Spinel gameplay. Check the addon version and rebuild.");
 #endif
     }
 }

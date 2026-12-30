@@ -149,7 +149,7 @@ func _open_error(path: String, line: int) -> void:
 func _show_errors(output: String) -> void:
 	errors = VBoxContainer.new()
 	var location := RegEx.new()
-	location.compile(r"(?:^|[/\s])demo/([^:\n]+\.rb):(\d+):")
+	location.compile(r"(?:^|[/\s])(?:\.\./\.\./|demo/)([^:\n]+\.rb):(\d+):")
 	for match in location.search_all(output):
 		var path := "res://" + match.get_string(1)
 		var line := int(match.get_string(2))

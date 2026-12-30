@@ -39,9 +39,18 @@ class WorkflowTest < Minitest::Test
     refute (@root / "build").exist?
   end
 
+  def test_inventory_is_relative_and_skips_hidden_trees_and_addons
+    %w[actors/player.rb lib/nested/helper.rb .godot/spinel/entry.rb lib/.hidden/input.rb addons/lib.rb].each do |name|
+      path = @root / name
+      path.dirname.mkpath
+      path.write("")
+    end
+    assert_equal %w[actors/player.rb lib/nested/helper.rb], Spinel.ruby_files(@root).reject { it.start_with?("src/") || it == "build.rb" }
+  end
+
   def test_fixtures_do_not_overlap_demo
     fixtures = FIXTURES.children.map(&:basename)
-    assert_empty fixtures & Spinel.ruby_files.map { Pathname(it).basename }
+    assert_empty fixtures & Spinel.ruby_files("demo").map { Pathname(it).basename }
     assert_empty fixtures & Pathname("demo").children.map(&:basename)
   end
 end

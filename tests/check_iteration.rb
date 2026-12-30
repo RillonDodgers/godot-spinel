@@ -51,15 +51,15 @@ class IterationCheck
       build(@root, change + " script")
       after = stamps
       [@host.basename.to_s, "ruby.o"].each { |name| assert(before.fetch(name) == after.fetch(name), name) }
-      assert((@cache / "compiled.rb").read.include?("def get_skew") == script.exist?)
+      assert((game_cache(@root) / "compiled.rb").read.include?("def get_skew") == script.exist?)
       compare_clean(@root, script.exist? ? script.basename.to_s : "check_motion.rb")
     end
   end
 
   def check_unchanged_build
     build(@root, "Initial")
-    @library = @addon.glob("libgame.*").first
-    @host = @addon / ("libspinel" + @library.extname)
+    @library = gameplay(@project)
+    @host = bridge(@project)
     @initial = stamps
     names = @cache / "binding-names.json"
     stamp = names.mtime
@@ -73,7 +73,7 @@ class IterationCheck
   end
 
   def stamps
-    [@host, @library, @cache / "bindings.rb", @cache / "bindings.inc", *@cache.glob("*.o")].to_h { [it.basename.to_s, it.mtime] }
+    [@host, @library, @cache / "bindings.rb", @cache / "bindings.inc", *@cache.glob("*.o"), *game_cache(@root).glob("*.o")].to_h { [it.basename.to_s, it.mtime] }
   end
 
   def check_edit(label, filename, old, new, metadata_changed: false)

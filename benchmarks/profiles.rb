@@ -104,7 +104,7 @@ module Profiles
       # Measure just the compiler, excluding SCons, Clang and the game.
       wrapper = root / "spinel"
       compiler = ENV.fetch("PATH").split(":").map { File.join(it, "spinel") }.find { File.executable?(it) } or raise "Missing spinel"
-      wrapper.write("#!/bin/sh\nexec /usr/bin/time -l -o build/rss #{Shellwords.escape(compiler)} \"$@\"\n")
+      wrapper.write("#!/bin/sh\nexec /usr/bin/time -l -o #{Shellwords.escape((@cache / "rss").to_s)} #{Shellwords.escape(compiler)} \"$@\"\n")
       wrapper.chmod(0o755)
       @env = { "SPINEL_PROFILE" => profile, "PATH" => "#{root}:#{ENV.fetch("PATH")}" }
       puts "#{profile} #{extra}"

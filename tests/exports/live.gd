@@ -60,7 +60,7 @@ func run() -> void:
     fs.scan()
     await frames(120)
     if not check(field(player, "tuning") != null and ruby.source_code == extra, "external edit"): return
-    var lib := "res://addons/godot_spinel/libgame." + ("dylib" if OS.get_name() == "macOS" else "so")
+    var lib := "res://addons/godot_spinel/libgame.dylib" if OS.get_name() == "macOS" else "res://.godot/spinel/libgame.so"
     var previous := FileAccess.get_sha256(lib)
     write(ruby.resource_path, original.replace("motion = velocity", "motion = )"))
     if not check(not _build() and previous != "" and FileAccess.get_sha256(lib) == previous, "failed build"): return

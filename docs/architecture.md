@@ -4,7 +4,7 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 
 ## Generation and build
 
-Mise and the Godot plugin call the same Ruby driver. The driver takes a build lock, prepares dependencies and passes the binding metadata to the script generator. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
+The repository driver prepares the bridge, bindings and SDK under a maintainer lock. Windows and Linux use the same SDK driver for the demo and installed projects. It locks the project's `.godot/spinel/` cache and uses relative paths from there. On macOS the source build uses `build/` as its cache. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
 
 ## Test isolation
 
@@ -12,22 +12,23 @@ Mise and the Godot plugin call the same Ruby driver. The driver takes a build lo
 
 ## Gameplay module replacement
 
-Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. Both libraries live in `demo/addons/godot_spinel/` with a `.dylib` suffix on macOS and `.so` on Linux. Run `mise run build` and restart the editor once when upgrading the bridge.
+Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. The editor reads Ruby declarations without loading gameplay. Windows and Linux bridges live in `addons/godot_spinel/bin/<platform>/` and load `.godot/spinel/libgame.dll` or `libgame.so` in the game process. Both dylibs live in `demo/addons/godot_spinel/` on macOS. The bridge checks GameAPI v3, the binding fingerprint and the address of `gs_current_id` before initializing gameplay. Run `mise run build` and restart the editor once when upgrading the bridge.
 
 The replacement test in `mise run test` builds two versions in a temporary project and runs one Godot process. The test alternates the player’s horizontal velocity between 360 and 800 pixels per second over 42 swaps, reusing the same PackedScene. It also checks an incompatible module, signal connections, pickups and forced GC.
 
-The experimental `RubyLanguage.reload_gameplay()` method is for the main thread between scenes. Free every Ruby attachment first and wait for queued deletions. A live attachment returns `ERR_BUSY`. The bridge validates the new module and initializes it before retiring the previous one. A rejected module leaves the previous code available. Instantiate the scene again after a successful swap. Ruby state is recreated. This test uses single-threaded gameplay with no background tasks or custom signal handlers.
+Windows replaces locked gameplay DLLs between runs and disables the watcher. On Unix the experimental `RubyLanguage.reload_gameplay()` method is for the main thread between scenes. Free every Ruby attachment first and wait for queued deletions. A live attachment returns `ERR_BUSY`. The bridge validates the new module and initializes it before retiring the previous one. A rejected module leaves the previous code available. Instantiate the scene again after a successful swap. Ruby state is recreated. This test uses single-threaded gameplay with no background tasks or custom signal handlers.
 
 ## Binding generation
 
 `build.rb` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
 
-| Source | Responsibility | Generated files under `build/` |
+| Source | Responsibility | Generated files |
 | --- | --- | --- |
 | `src/selection.rb`, `src/candidates.rb` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
 | `src/bindings.rb` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
 | `src/binding_rbs.rb` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
 | `src/api_coverage.rb` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
+| `src/prepare.rb` | Prepare bridge metadata, native libraries and SDK | `binding-names.json`, `fingerprint.h`, `export_rules.inc` |
 | `src/generate.rb` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
 | `src/exports.rb` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 

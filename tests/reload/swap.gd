@@ -14,7 +14,7 @@ func check(ok: bool, message: String) -> bool:
     return ok
 
 func publish(version: String) -> bool:
-    var target := ADDON + ("libgame.dylib" if OS.get_name() == "macOS" else "libgame.so")
+    var target := ADDON + "libgame.dylib" if OS.get_name() == "macOS" else "res://.godot/spinel/libgame.so"
     var stage := ADDON + ".staging"
     return DirAccess.copy_absolute(ADDON + version, stage) == OK and DirAccess.rename_absolute(stage, target) == OK
 

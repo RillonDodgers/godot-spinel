@@ -4,3 +4,5 @@
 /demo/addons/godot_spinel/*.dll
 /demo/addons/godot_spinel/*.dylib
 /demo/addons/godot_spinel/.export/
+/demo/addons/godot_spinel/bin/
+/demo/addons/godot_spinel/sdk/

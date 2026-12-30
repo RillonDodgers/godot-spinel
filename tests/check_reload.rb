@@ -5,8 +5,8 @@ temporary_project do |root|
   project = copy_project(root, fixtures: true)
   addon = project / "addons/godot_spinel"
   mac = RUBY_PLATFORM.include?("darwin")
-  library = addon / (mac ? "libgame.dylib" : "libgame.so")
-  host = addon / ("libspinel" + library.extname)
+  library = gameplay(project)
+  host = bridge(project)
   build(root, "Original platformer")
   stamp = host.mtime
   FileUtils.cp(library, addon / ".original")
@@ -31,5 +31,5 @@ temporary_project do |root|
   system("cc", mac ? "-dynamiclib" : "-shared", "-fPIC", "-std=c++17", "-Isrc", source.to_s, "-o", (addon / ".invalid").to_s, exception: true)
   system("mise", "exec", "--", "godot", "--headless", "--path", project.to_s, "--import", exception: true)
   run(project, "--script", File.expand_path("tests/reload/swap.gd"))
-  assert(addon.glob(".spinel-*").empty?)
+  assert(library.dirname.glob(".spinel-*").empty?)
 end

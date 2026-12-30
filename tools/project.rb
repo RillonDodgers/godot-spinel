@@ -30,7 +30,7 @@ module Project
   def copy_project(root, fixtures: false, clean_cpp: false)
     project = root / "demo"
     FileUtils.cp(%w[build.rb mise.toml .rufo .clang-format], root, preserve: true)
-    %w[demo src].each { |name| copy_tree(name, root / name, %w[.godot __pycache__ .export libgame.* libspinel.*]) }
+    %w[demo src].each { |name| copy_tree(name, root / name, %w[.godot __pycache__ .export sdk bin libgame.* libspinel.*]) }
     copy_tree(FIXTURES, project) if fixtures
     cache = root / "build"
     cache.mkdir

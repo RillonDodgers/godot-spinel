@@ -10,8 +10,8 @@ class ReloadSession
     @player = project / "platform_player.rb"
     @original = @player.read
     @helper = project / "lib/movement.rb"
-    @library = (project / "addons/godot_spinel").glob("libgame.*").first
-    @host = @library.dirname / ("libspinel" + @library.extname)
+    @library = gameplay(project)
+    @host = bridge(project)
     @stamp = @host.mtime
     @rows, @latencies = [], []
   end
@@ -58,7 +58,7 @@ class ReloadSession
   end
 
   def check_rapid_saves
-    flags = @root / "build/flags"
+    flags = game_cache(@root) / "flags"
     before = flags.mtime
     @player.write(@original.gsub("360.0", "500.0"))
     wait { flags.exist? && flags.mtime != before }
@@ -73,7 +73,7 @@ class ReloadSession
     assert(@rows.map(&:first).uniq == [@pid])
     assert(@rows.map { it[1] }.uniq.size == @latencies.size + 1)
     assert(@host.mtime == @stamp)
-    assert(@host.dirname.glob(".spinel-*").empty?)
+    assert(@library.dirname.glob(".spinel-*").empty?)
     ordinary = (@latencies.first(6) + @latencies.drop(7)).sort
     middle = ordinary.size / 2
     median = (ordinary[middle] + ordinary[(ordinary.size - 1) / 2]) / 2.0

@@ -1,4 +1,5 @@
 require "tmpdir"
+require "pathname"
 require_relative "generate"
 
 module Spinel
@@ -24,7 +25,7 @@ module Spinel
     end
 
     def needs_build?
-      Spinel.stale?(@output, @source, *@dependencies, *NativeBuild::TOOLS)
+      Spinel.stale?(@output, @source, *@dependencies, __FILE__)
     end
 
     def compile
@@ -39,32 +40,29 @@ module Spinel
 
   class NativeBuild
     WINDOWS = Gem.win_platform?
-    RUNTIME = WINDOWS ? File.join(`mise where spinel`.strip.tr("\\", "/"), "lib") : "build/runtime/lib"
-    RUNTIME_ARCHIVE = File.join(RUNTIME, WINDOWS ? "libspinel_rt.a" : "libspinel_rt_pic.a")
-    BRIDGE_FLAGS = %w[-std=c++17 -O2 -fPIC -fvisibility=hidden -Ibuild/cpp/gen/include -Ibuild/cpp/include -Ibuild/cpp/gdextension -Ibuild]
-    TOOLS = ["build.rb", __FILE__]
     attr_accessor :cc, :cxx
-    attr_reader :bridge
 
-    def initialize(archive, target, mode)
-      @cc, @cxx = WINDOWS ? [["gcc", "-I#{RUNTIME}/win32"], ["g++"]] : [["cc"], ["c++"]]
-      @archive, @target = archive, target
-      @host = File.join(File.dirname(target), "libspinel" + File.extname(target))
+    # All generated paths are relative to the locked project cache. Keep absolute
+    # project names out of compiler arguments and generated require_relative calls.
+    def initialize(project:, bindings:, support:, native:, runtime:, archive:, host:, target:, mode:)
+      @project, @bindings, @support, @native = project, bindings, support, native
+      @headers, @archive, @host, @target = runtime, archive, host, target
+      @cc, @cxx = RUBY_PLATFORM.include?("darwin") ? [["cc"], ["c++"]] : [["gcc"], ["g++"]]
+      @cc << "-I#{runtime}/win32" if WINDOWS
       @editor = %w[editor watch].include?(mode)
       @exporting = mode == "release"
       @watch = mode == "watch"
       @mac = RUBY_PLATFORM.include?("darwin")
       @mode = @editor ? "editor" : "optimized"
-      @last_mode = @exporting ? "build/export-linked-mode" : "build/linked-mode"
-      @game = "build/game-#{@mode}.o"
-      @bridge = @exporting ? "build/ruby-release.o" : "build/ruby.o"
-      @scripts, @runtime, @collector = %w[build/scripts.o build/runtime.o build/module_gc.o]
+      @last_mode = @exporting ? "export-linked-mode" : "linked-mode"
+      @game = "game-#{@mode}.o"
+      @scripts, @runtime, @collector = %w[scripts.o runtime.o module_gc.o]
     end
 
-    def main(generator)
+    def main
       @initial = revision
       started = Spinel.clock
-      generator.main
+      ScriptGenerator.new(@project, @bindings, @support).main
       Spinel.elapsed("Generation", started)
       compile
       link
@@ -75,7 +73,7 @@ module Spinel
     end
 
     def revision
-      Spinel.ruby_files.to_h { [it, File.ctime(it)] }
+      Spinel.ruby_files(@project).to_h { [it, File.stat("#{@project}/#{it}").then { |f| [f.ctime, f.mtime, f.size] }] }
     rescue Errno::ENOENT
       nil
     end
@@ -83,7 +81,7 @@ module Spinel
     def check_revision
       return if @initial && revision == @initial
       # A retry must run Spinel even if the edit was reverted.
-      FileUtils.rm_f("build/flags")
+      FileUtils.rm_f("flags")
       exit 75 if @watch
       abort "Ruby sources changed during build. Retry."
     end
@@ -105,73 +103,69 @@ module Spinel
     end
 
     def native_units
-      defines = @exporting ? %w[-DSPINEL_STANDALONE] : %w[-DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED]
-      defines << "-DSPINEL_STANDALONE" if WINDOWS
-      [
-        CompileUnit.new(@collector, "src/module_gc.c", cc + %W[-O2 -ffp-contract=off -fPIC -I#{RUNTIME} -I#{RUNTIME}/regexp -I#{RUNTIME}/regexp/shim], "#{RUNTIME}/sp_gc.c", RUNTIME_ARCHIVE),
-        CompileUnit.new(bridge, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines, "src/scripts.h", "build/fingerprint.h", "build/bindings.inc", "build/export_rules.inc", @archive),
-        CompileUnit.new(@scripts, "src/module.cpp", cxx + %w[-std=c++17 -Ibuild -fPIC -fvisibility=hidden], "build/scripts.inc", "build/fingerprint.h", "src/scripts.h"),
-      ]
+      flags = cxx + %W[-std=c++17 -I. -I#{@bindings} -fPIC -fvisibility=hidden]
+      units = [CompileUnit.new(@scripts, "#{@native}/module.cpp", flags, "scripts.inc", "#{@bindings}/fingerprint.h", "#{@native}/scripts.h")]
+      if File.exist?("#{@native}/module_gc.o")
+        @collector = "#{@native}/module_gc.o"
+      else
+        flags = cc + %W[-O2 -ffp-contract=off -fPIC -I#{@headers} -I#{@headers}/regexp -I#{@headers}/regexp/shim]
+        units << CompileUnit.new(@collector, "#{@native}/module_gc.c", flags, "#{@headers}/sp_gc.c", @archive)
+      end
+      units
     end
 
     def compile_gameplay
-      flags = [*cc, "-fPIC", *spinel, "-Ibuild", "-I#{RUNTIME}", "-I#{RUNTIME}/regexp", "-Wno-comment", "-Wno-unused-value"]
-      deps = ["build/cflags", RUNTIME_ARCHIVE]
-      CompileUnit.new(@runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", *deps).compile
+      flags = [*cc, "-fPIC", *spinel, "-I.", "-I#{@headers}", "-I#{@headers}/regexp", "-Wno-comment", "-Wno-unused-value"]
+      deps = ["cflags", @archive]
+      CompileUnit.new(@runtime, "#{@native}/runtime.c", [*flags, "-O2"], "game.h", *deps).compile
       flags << (@editor ? "-O0" : "-O2")
       flags << "-Wno-parentheses-equality" if @mac
       if @editor && @mac
-        pch = "build/game.pch"
+        pch = "game.pch"
         flags << "-DSPINEL_EXT_KERNEL=1"
-        CompileUnit.new(pch, "#{RUNTIME}/spinel_rt.h", [*flags, "-x", "c-header"], *deps).compile
+        CompileUnit.new(pch, "#{@headers}/spinel_rt.h", [*flags, "-x", "c-header"], *deps).compile
         flags.push("-include-pch", pch)
         deps << pch
       end
-      CompileUnit.new(@game, "build/game.c", flags, *deps).compile
+      CompileUnit.new(@game, "game.c", flags, *deps).compile
     end
 
     def spinel
-      flags = "build/flags"
-      inputs = %w[build/entry.rb build/ruby-sources.sha256 src/game.rb build/compiled.rb build/spinel.rbs] + TOOLS
-      if Spinel.stale?(flags, *inputs) || !%w[build/game.h build/game.c].all? { File.exist?(it) }
+      flags = "flags"
+      inputs = %W[entry.rb ruby-sources.sha256 #{@support}/game.rb compiled.rb #{@bindings}/spinel.rbs] + [__FILE__]
+      if Spinel.stale?(flags, *inputs) || !%w[game.h game.c].all? { File.exist?(it) }
         started = Spinel.clock
-        FileUtils.mkdir_p("build/spinel")
-        output, status = Open3.capture2(*%w[spinel build/entry.rb --rbs build/spinel.rbs -c -o build/spinel/game.c --ext-init game_init --ext-entry Game.dispatch --print-build])
+        FileUtils.mkdir_p("spinel")
+        output, status = Open3.capture2(*%W[spinel entry.rb --rbs #{@bindings}/spinel.rbs -c -o spinel/game.c --ext-init game_init --ext-entry Game.dispatch --print-build])
         exit(status.exitstatus || 1) unless status.success?
-        %w[game.c game.h].each { Spinel.update("build/#{it}", File.read("build/spinel/#{it}")) }
+        %w[game.c game.h].each { Spinel.update(it, File.read("spinel/#{it}")) }
         File.write(flags, output)
         Spinel.elapsed("Spinel", started)
       end
       options = File.readlines(flags).grep(/\A(cflag|define) /).map { it.split[1] }
-      Spinel.update("build/cflags", options.join("\n"))
+      Spinel.update("cflags", options.join("\n"))
       options
     end
 
     def game_objects
-      [@scripts, @runtime, @collector, @game, RUNTIME_ARCHIVE]
+      [@scripts, @runtime, @collector, @game, @archive]
     end
 
     def linker
-      @mac ? %w[c++ -dynamiclib] : %w[c++ -shared -Wl,-z,defs]
+      @mac ? %w[c++ -dynamiclib] : %w[g++ -shared -Wl,-z,defs]
     end
 
     def link
       retired = @target + ".retired-"
       Dir.glob(retired + "*").each { FileUtils.rm_f(it) } if WINDOWS
-      rebuild_host = Spinel.stale?(@host, bridge, @archive) || (WINDOWS && !File.exist?("build/libspinel.dll.a"))
-      if @watch
-        check_revision
-        abort "Spinel bridge changed. Rebuild and restart Godot." if rebuild_host
-      end
-      return unless rebuild_host || @watch || Spinel.stale?(@target, *game_objects, @host, "src/game.map") || !File.exist?(@last_mode) || File.read(@last_mode) != @mode
+      check_revision
+      return unless @watch || Spinel.stale?(@target, *game_objects, @host, "#{@native}/game.map") ||
+                    !File.exist?(@last_mode) || File.read(@last_mode) != @mode
 
-      # Stage both links before replacing either installed library.
       started = Spinel.clock
-      dependency = rebuild_host ? link_host : @host
-      library = link_game(WINDOWS ? "build/libspinel.dll.a" : dependency)
+      library = link_game(@host)
       warm_library(library) if @watch && @mac
       check_revision
-      File.rename(dependency, @host) if rebuild_host
       install_game(library, retired)
       File.write(@last_mode, @mode)
       Spinel.elapsed("Link", started)
@@ -191,26 +185,14 @@ module Spinel
       FileUtils.rm_f(previous) if moved
     end
 
-    def link_host
-      name = File.basename(@host)
-      library = "build/#{name}"
-      if WINDOWS
-        system(*cxx, "-shared", "-static", bridge, @archive, "-Wl,--out-implib,build/libspinel.dll.a", "-o", library, exception: true)
-        return library
-      end
-      flags = @mac ? ["-install_name", "@loader_path/" + name] : ["-Wl,-soname," + name, "-ldl"]
-      system(*linker, bridge, @archive, *flags, "-o", library, exception: true)
-      library
-    end
-
     def link_game(dependency)
       name = File.basename(@target)
-      library = "build/#{name}"
+      library = "#{name}.tmp"
       if WINDOWS
         system(*cxx, "-shared", "-static", *game_objects, dependency, "-lws2_32", "-lbcrypt", "-o", library, exception: true)
         return library
       end
-      flags = @mac ? %w[-Wl,-dead_strip -Wl,-exported_symbol,_spinel_game] : %w[-Wl,--version-script=src/game.map -Wl,-rpath,$ORIGIN]
+      flags = @mac ? %w[-Wl,-dead_strip -Wl,-exported_symbol,_spinel_game] : %W[-Wl,--version-script=#{@native}/game.map -Wl,-rpath,$ORIGIN/../../addons/godot_spinel/bin/linux-x86_64]
       flags.push("-install_name", "@loader_path/" + name) if @exporting
       system(*linker, *game_objects, dependency, *flags, "-lm", "-o", library, exception: true)
       library
@@ -219,7 +201,7 @@ module Spinel
     # Pay first dlopen cost before publication, without calling game_init.
     def warm_library(library)
       require "fiddle"
-      Dir.mktmpdir(nil, "build") do |dir|
+      Dir.mktmpdir(nil, ".") do |dir|
         candidate = File.expand_path(File.basename(library), dir)
         File.link(library, candidate)
         File.symlink(File.realpath(@host), File.join(dir, File.basename(@host)))

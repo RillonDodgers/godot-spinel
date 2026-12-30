@@ -21,7 +21,7 @@ temporary_project do |root|
   build(root, "Remove optional families")
   outputs.each { |path, key| assert(!path.read.include?(key), path) }
   compare_clean(root, "check_bindings.rb")
-  files = [*outputs.keys, cache / "binding-names.json", cache / "flags", *cache.glob("*.o"), *cache.glob("cpp/bin/*.a"), *project.glob("addons/godot_spinel/lib*.*")]
+  files = [*outputs.keys, cache / "binding-names.json", game_cache(root) / "flags", *cache.glob("*.o"), *cache.glob("cpp/bin/*.a"), *game_cache(root).glob("*.o"), bridge(project), gameplay(project)]
   stamps = files.to_h { [it, it.mtime] }
   build(root, "Unchanged demo")
   stamps.each { |path, stamp| assert(path.mtime == stamp, path) }

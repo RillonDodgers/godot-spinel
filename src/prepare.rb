@@ -29,4 +29,69 @@ module Spinel
     File.write(cache, index)
     reserved
   end
+
+  BRIDGE_FLAGS = %w[-std=c++17 -O2 -fPIC -fvisibility=hidden -Ibuild/cpp/gen/include -Ibuild/cpp/include -Ibuild/cpp/gdextension -Ibuild]
+  PIC = "build/runtime/lib/libspinel_rt_pic.a"
+
+  def compile_bridge(archive, release, cxx)
+    object = release ? "build/ruby-release.o" : "build/ruby.o"
+    defines = release ? %w[-DSPINEL_STANDALONE] : %w[-DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED]
+    defines << "-DSPINEL_STANDALONE" if Gem.win_platform?
+    CompileUnit.new(object, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines,
+                    "src/scripts.h", "build/fingerprint.h", "build/bindings.inc", "build/export_rules.inc", archive, __FILE__).compile
+    object
+  end
+
+  def build_bridge(archive, host, target, mode)
+    cxx = host == "macos" ? "c++" : "g++"
+    object = compile_bridge(archive, mode == "release", [cxx])
+    name = File.basename(target)
+    import = "build/libspinel.dll.a"
+    return unless stale?(target, object, archive) || (host == "windows" && !File.exist?(import))
+    abort "Spinel bridge changed. Rebuild and restart Godot." if mode == "watch"
+    flags = case host
+            when "windows" then %W[-shared -static -Wl,--out-implib,#{import}.tmp]
+            when "linux" then %W[-shared -Wl,-z,defs -Wl,-soname,#{name} -ldl]
+            when "macos" then ["-dynamiclib", "-install_name", "@loader_path/" + name]
+            end
+    run(cxx, object, archive, *flags, "-o", "build/#{name}")
+    File.rename("build/#{name}", target)
+    File.rename(import + ".tmp", import) if host == "windows"
+  end
+
+  def sdk_files(host)
+    files = {"build.rb" => "src/sdk.rb"}
+    %w[build_native.rb generate.rb exports.rb game.rb].each { files["ruby/#{it}"] = "src/#{it}" }
+    %w[bindings.rbs spinel.rbs wrappers.json binding-names.json fingerprint.h].each { files["bindings/#{it}"] = "build/#{it}" }
+    %w[module.cpp scripts.h runtime.c game.map].each { files["native/#{it}"] = "src/#{it}" }
+    if host == "windows"
+      files["native/libspinel.dll.a"] = "build/libspinel.dll.a"
+      files["native/module_gc.c"] = "src/module_gc.c"
+    else
+      files["native/libspinel_rt_pic.a"] = PIC
+      files["native/module_gc.o"] = "build/module_gc.o"
+    end
+    files
+  end
+
+  def install_sdk(host, sdk)
+    if host == "linux"
+      # Upstream make install omits sp_gc.c and the PIC archive.
+      flags = %w[gcc -O2 -ffp-contract=off -fPIC -Ibuild/runtime/lib -Ibuild/runtime/lib/regexp -Ibuild/runtime/lib/regexp/shim]
+      CompileUnit.new("build/module_gc.o", "src/module_gc.c", flags, "build/runtime/lib/sp_gc.c", PIC).compile
+    end
+    FileUtils.mkdir_p(sdk)
+    update("#{sdk}/.gdignore", "")
+    sdk_files(host).each do |name, source|
+      dest = "#{sdk}/#{name}"
+      FileUtils.mkdir_p(File.dirname(dest))
+      FileUtils.cp(source, dest) unless File.file?(dest) && FileUtils.compare_file(source, dest)
+    end
+  end
+
+  def apple_game(target, mode)
+    NativeBuild.new(project: "../demo", bindings: ".", support: "../src", native: "../src",
+                    runtime: "runtime/lib", archive: "runtime/lib/libspinel_rt_pic.a",
+                    host: File.join(File.dirname(target), "libspinel.dylib"), target:, mode:)
+  end
 end

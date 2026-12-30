@@ -14,13 +14,27 @@ module Checks
     puts log.lines.find { it.include?("PASS:") }
   end
 
+  def game_cache(root)
+    root / (RUBY_PLATFORM.include?("darwin") ? "build" : "demo/.godot/spinel")
+  end
+
+  def gameplay(project)
+    RUBY_PLATFORM.include?("darwin") ? project / "addons/godot_spinel/libgame.dylib" : project / ".godot/spinel/libgame.so"
+  end
+
+  def bridge(project)
+    addon = project / "addons/godot_spinel"
+    addon / (RUBY_PLATFORM.include?("darwin") ? "libspinel.dylib" : "bin/linux-x86_64/libspinel.so")
+  end
+
   def compare_clean(root, script)
-    names = %w[compiled.rb entry.rb scripts.inc export_rules.inc game.c game.h bindings.rb bindings.inc bindings.rbs spinel.rbs]
-    incremental = names.to_h { |name| [name, (root / "build" / name).binread] }
+    files = %w[compiled.rb entry.rb scripts.inc game.c game.h].map { game_cache(root) / it }
+    files += %w[export_rules.inc bindings.rb bindings.inc bindings.rbs spinel.rbs].map { root / "build" / it }
+    incremental = files.to_h { |path| [path, path.binread] }
     run(root / "demo", "--script", script)
     system(*DRIVER, "clean", chdir: root, exception: true)
     build(root, "Clean comparison")
-    incremental.each { |name, content| assert((root / "build" / name).binread == content, name) }
+    incremental.each { |path, content| assert(path.binread == content, path) }
     run(root / "demo", "--script", script)
   end
 end

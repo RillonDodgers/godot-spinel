@@ -24,15 +24,19 @@ module IOS
   end
 
   def compile_archive
-    Spinel::ScriptGenerator.new(Spinel.binding_metadata).main
+    Spinel.binding_metadata
     cpp = Spinel.build_cpp("ios", "arm64", true, "platform=ios", "ios_min_version=16.0")
     archive = "demo/libpulse.a"
-    native = Spinel::NativeBuild.new(cpp, archive, "release")
+    native = Spinel.apple_game("../#{archive}", "release")
     native.cc = [*SDK, "clang", *TARGET]
     native.cxx = [*SDK, "clang++", *TARGET, "-DSPINEL_STATIC_GAME"]
     Spinel.run("gmake", "-j6", "CC=" + native.cc.join(" "), "lib/libspinel_rt_pic.a", chdir: "build/runtime")
-    native.compile
-    Spinel.run("xcrun", "libtool", "-static", "-o", archive, native.bridge, cpp, *native.game_objects)
+    bridge = Spinel.compile_bridge(cpp, true, native.cxx)
+    Dir.chdir("build") do
+      Spinel::ScriptGenerator.new("../demo", ".", "../src").main
+      native.compile
+      Spinel.run("xcrun", "libtool", "-static", "-o", "../#{archive}", "../#{bridge}", "../#{cpp}", *native.game_objects)
+    end
   end
 
   def main

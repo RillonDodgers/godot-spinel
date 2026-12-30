@@ -56,7 +56,7 @@ module Spinel
   end
 
   def build_runtime(host)
-    return if File.exist?(NativeBuild::RUNTIME_ARCHIVE)
+    return if File.exist?(PIC)
     downloads = File.expand_path("~/Downloads/spinel-2026.12.22.1")
     source = ENV["SPINEL_SRC"]
     source = File.directory?(downloads) ? downloads : "../spinel" if source.to_s.empty?
@@ -69,6 +69,8 @@ module Spinel
 
   def clean
     # Preserve SDKs, measurements and exported apps.
+    FileUtils.rm_rf(["demo/.godot/spinel", "#{ADDON}/sdk", "#{ADDON}/bin"])
+    FileUtils.rm_f("build/libspinel.dll.a")
     FileUtils.rm_f(BINDING_OUTPUTS)
     FileUtils.rm_f(%w[extension_api.json coverage.txt scripts.inc export_rules.inc
                       entry.rb compiled.rb scripts.sha256 ruby-sources.sha256 flags cflags game.h game.c game.pch spinel/game.c spinel/game.h
@@ -105,7 +107,7 @@ module Spinel
       abort "Unsupported host for #{mode}: #{RUBY_PLATFORM}"
     end
     started = clock
-    generator = ScriptGenerator.new(binding_metadata)
+    binding_metadata
     elapsed("Bindings", started)
     started = clock
     archive = build_cpp(host, arch, release)
@@ -116,9 +118,21 @@ module Spinel
       FileUtils.mkdir_p(File.dirname(extensions))
       File.write(extensions, "res://addons/godot_spinel/spinel.gdextension\n")
     end
-    directory = release ? "#{ADDON}/.export" : ADDON
-    FileUtils.mkdir_p(directory)
-    NativeBuild.new(archive, File.join(directory, library), mode).main(generator)
+    if host == "macos"
+      directory = release ? "#{ADDON}/.export" : ADDON
+      FileUtils.mkdir_p(directory)
+      build_bridge(archive, host, "#{directory}/libspinel.dylib", mode)
+      Dir.chdir("build") { apple_game("../#{directory}/#{library}", mode).main }
+    else
+      directory = "#{ADDON}/bin/#{host}-#{arch}"
+      FileUtils.mkdir_p(directory)
+      build_bridge(archive, host, "#{directory}/libspinel#{File.extname(library)}", mode)
+      sdk = "#{ADDON}/sdk"
+      install_sdk(host, sdk)
+      args = [RbConfig.ruby, "#{sdk}/build.rb", File.expand_path("demo"), mode]
+      args << "--timing" if timing
+      system(*args) || exit($?.exitstatus || 1)
+    end
   end
 
   def main(args)
