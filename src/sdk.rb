@@ -11,6 +11,7 @@ module Spinel
 
   def build_project(project, sdk, cache, mode, mise)
     windows = Gem.win_platform?
+    abort "Windows live reload is unavailable. Press Play to rebuild." if windows && mode == "watch"
     manifest = JSON.load_file("#{sdk}/manifest.json")
     platform = windows ? "windows-x86_64" : "linux-x86_64"
     abort "Install the #{platform} addon." unless manifest.fetch("platform") == platform

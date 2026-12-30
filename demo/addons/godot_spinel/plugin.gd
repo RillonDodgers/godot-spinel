@@ -40,7 +40,8 @@ var mise := "mise"
 const MISE_SETTING := "spinel/build/mise_path"
 
 func _enter_tree() -> void:
-	set_process(OS.get_name() != "Windows")
+	# Godot enables processing for scripts overriding _process after _enter_tree.
+	set_process.call_deferred(OS.get_name() != "Windows")
 	var settings := EditorInterface.get_editor_settings()
 	if not settings.has_setting(MISE_SETTING):
 		settings.set_setting(MISE_SETTING, "")
@@ -190,6 +191,8 @@ func _run_mise(executable: String, mode: String) -> Dictionary:
 	return {"status": status, "output": "\n".join(output)}
 
 func _process(_delta: float) -> void:
+	if OS.get_name() == "Windows":
+		return
 	var playing := EditorInterface.is_playing_scene()
 	var finished := worker.is_started() and not worker.is_alive()
 	if not playing:
@@ -231,7 +234,7 @@ func _build() -> bool:
 	if worker.is_started():
 		worker.wait_to_finish()
 	due = 0
-	sources = _scan() if is_processing() else {}
+	sources = _scan() if OS.get_name() != "Windows" else {}
 	_clear_errors()
 	var result := _compile("editor")
 	if result.status != 0:
