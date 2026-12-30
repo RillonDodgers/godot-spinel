@@ -15,6 +15,8 @@
 #include <regex>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <godot_cpp/classes/node2d.hpp>
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/engine.hpp>
@@ -43,6 +45,8 @@ using namespace godot;
 #undef OK
 #endif
 
+
+#include "lifetime.h"
 
 static thread_local Object *current;
 static CharString result_text;
@@ -774,6 +778,7 @@ struct Instance {
         bool ok = game->dispatch(int(info - game->scripts), id, event, delta, token, argument);
         active_instance = previous_instance;
         current = previous;
+        if (!previous_instance) drain_releases();
         return ok;
     }
 };
@@ -1061,6 +1066,7 @@ static void stop(ModuleInitializationLevel level) {
 #endif
     memdelete(language);
     language = nullptr;
+    resources.clear();
     callbacks_by_name.reset();
 #ifndef SPINEL_STATIC_GAME
     if (game_handle && !live_instances) {

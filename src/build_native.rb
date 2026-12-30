@@ -38,6 +38,19 @@ module Spinel
   end
 
   class CompileUnit
+    # The pinned runtime exposes no general pre-sweep hook. Keep the original
+    # source untouched and reject a changed collector before compiling it.
+    def self.collector(output, template, flags, headers, archive)
+      source = "#{headers}/sp_gc.c"
+      generated = output.sub(/\.o$/, ".c")
+      marker = "if (sp_ivt_n) sp_ivt_mark(full, sp_ivt_drain);"
+      code = File.read(source)
+      raise "Unsupported Spinel collector" unless code.scan(marker).one?
+      code.sub!(marker, marker + "\n  trace_bindings(full);")
+      Spinel.update(generated, File.read(template).sub('#include "sp_gc.c"') { code })
+      new(output, generated, flags, source, template, archive)
+    end
+
     def initialize(output, source, args, *dependencies)
       @output, @source, @args, @dependencies = output, source, args, dependencies
     end
@@ -127,7 +140,7 @@ module Spinel
         @collector = "#{@native}/module_gc.o"
       else
         flags = cc + %W[-O2 -ffp-contract=off -fPIC -I#{@headers} -I#{@headers}/regexp -I#{@headers}/regexp/shim]
-        units << CompileUnit.new(@collector, "#{@native}/module_gc.c", flags, "#{@headers}/sp_gc.c", @archive)
+        units << CompileUnit.collector(@collector, "#{@native}/module_gc.c", flags, @headers, @archive)
       end
       units
     end

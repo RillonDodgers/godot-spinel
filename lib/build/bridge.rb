@@ -7,7 +7,7 @@ module Build
   class Bridge
     FLAGS = %w[-std=c++17 -O2 -fPIC -fvisibility=hidden
                -Ibuild/cpp/gen/include -Ibuild/cpp/include -Ibuild/cpp/gdextension -Ibuild].freeze
-    HEADERS = %w[src/scripts.h build/fingerprint.h build/bindings.inc build/export_rules.inc].freeze
+    HEADERS = %w[src/scripts.h src/lifetime.h build/fingerprint.h build/bindings.inc build/export_rules.inc].freeze
     IMPORT_LIBRARY = "build/libspinel.dll.a"
 
     # CompileUnit tracks input timestamps, so incompatible builds need distinct objects.

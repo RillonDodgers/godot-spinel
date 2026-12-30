@@ -53,7 +53,7 @@ module Build
       # Upstream make install omits sp_gc.c and the PIC archive.
       flags = %w[cc -O2 -ffp-contract=off -fPIC -Ibuild/runtime/lib
                  -Ibuild/runtime/lib/regexp -Ibuild/runtime/lib/regexp/shim]
-      Spinel::CompileUnit.new("build/module_gc.o", "src/module_gc.c", flags, "build/runtime/lib/sp_gc.c", Runtime::PIC).compile
+      Spinel::CompileUnit.collector("build/module_gc.o", "src/module_gc.c", flags, "build/runtime/lib", Runtime::PIC).compile
     end
 
     def copy_files
