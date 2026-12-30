@@ -6,7 +6,7 @@ Let Ruby gameplay scripts edit paths, iterate over child nodes and exchange stru
 
 ## 13.1 — Rank coverage gains
 
-Extend [coverage discovery](../src/api_coverage.py) to model each conversion alone and in combination. Count newly eligible methods and properties once per declaration. Separate gains on accessible receivers from those requiring more bindings.
+Extend [coverage discovery](../src/api_coverage.rb) to model each conversion alone and in combination. Count newly eligible methods and properties once per declaration. Separate gains on accessible receivers from those requiring more bindings.
 
 **Pass when** `mise run coverage` produces a deterministic ranking for both profiles, names representative APIs and explains remaining blockers without changing the enabled API.
 
