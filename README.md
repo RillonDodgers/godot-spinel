@@ -4,6 +4,10 @@ Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ru
 
 [Build](#first-build-on-apple-silicon-or-linux-x86-64) · [Attach a script](#attach-a-script) · [Binding coverage](#binding-coverage) · [Tests](#run-the-tests) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
 
+## Install the editor addon
+
+Follow the [Windows and Linux installation guide](docs/addon.md). Maintainers can run `mise run package` on each native x86_64 host to produce a ZIP and SHA-256 file under `build/`. Windows uses the system tar and Linux uses zip. See [packaging and verification](docs/packaging.md).
+
 ## Editor setup on Windows and Linux
 
 Install the pinned Ruby and Spinel tools before opening Godot. Spinel Build resolves `mise` on the editor's PATH. If the desktop session has a different PATH, set **Editor Settings → Spinel → Build → Mise Path** to the absolute executable path. Play checks the pins offline and reports missing tools in the Spinel Build panel. After changing a compiler, the next build refreshes the project cache.

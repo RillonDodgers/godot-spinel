@@ -9,6 +9,10 @@ godot = "4.8-stable"
 description = "Compile optimized gameplay and the editor bridge"
 run = "ruby build.rb"
 
+[tasks.package]
+description = "Stage the host editor addon and SHA-256 checksum"
+run = "ruby build.rb package"
+
 [tasks.play]
 description = "Build and play the demo"
 depends = ["build"]

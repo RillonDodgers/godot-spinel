@@ -83,6 +83,10 @@ module Spinel
 
   def build(mode)
     return clean if mode == "clean"
+    if mode == "package"
+      abort "Package the demo binding profile only" unless profile == "demo"
+      abort "Package on Windows or Linux x86_64" if RUBY_PLATFORM.include?("darwin")
+    end
     profile
     if !File.size?(API) || File.mtime("mise.toml") > File.mtime(API)
       run("mise", "exec", "--", "godot", "--headless", "--dump-extension-api", chdir: "build")
@@ -129,6 +133,10 @@ module Spinel
       build_bridge(archive, host, "#{directory}/libspinel#{File.extname(library)}", mode)
       sdk = "#{ADDON}/sdk"
       install_sdk(host, sdk)
+      if mode == "package"
+        require_relative "tools/package"
+        return package(host)
+      end
       args = [RbConfig.ruby, "#{sdk}/build.rb", File.expand_path("demo"), mode]
       args << "--timing" if timing
       system(*args) || exit($?.exitstatus || 1)
@@ -136,7 +144,7 @@ module Spinel
   end
 
   def main(args)
-    modes = %w[optimized editor watch release coverage clean]
+    modes = %w[optimized editor watch release coverage package clean]
     self.timing = args.delete("--timing")
     if args.intersect?(%w[-h --help])
       puts "Usage: ruby build.rb [#{modes.join("|")}] [--timing]"
