@@ -28,8 +28,8 @@ temporary_project do |root|
         return &bad;
     }
   CPP
-  system("cc", mac ? "-dynamiclib" : "-shared", "-fPIC", "-std=c++17", "-Isrc", source, "-o", addon / ".invalid", exception: true)
-  system("mise", "exec", "--", "godot", "--headless", "--path", project, "--import", exception: true)
+  system("cc", mac ? "-dynamiclib" : "-shared", "-fPIC", "-std=c++17", "-Isrc", source.to_s, "-o", (addon / ".invalid").to_s, exception: true)
+  system("mise", "exec", "--", "godot", "--headless", "--path", project.to_s, "--import", exception: true)
   run(project, "--script", File.expand_path("tests/reload/swap.gd"))
   assert(addon.glob(".spinel-*").empty?)
 end
