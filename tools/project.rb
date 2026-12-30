@@ -58,8 +58,8 @@ module Project
     text.strip
   end
 
-  def capture(*command, timeout:, **options)
-    Open3.popen2e(*command.map(&:to_s), **options) do |input, stream, process|
+  def capture(*command, timeout:, env: {}, **options)
+    Open3.popen2e(env, *command.map(&:to_s), **options) do |input, stream, process|
       input.close
       reader = Thread.new { stream.read }
       unless process.join(timeout)
