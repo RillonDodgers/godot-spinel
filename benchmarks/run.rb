@@ -139,7 +139,7 @@ module GameplayBench
     def adapt_scenes
       @project.glob("*.tscn").each do |path|
         stem = path.basename(".tscn").to_s
-        if !%w[platformer platform coin hazard section].include?(stem)
+        if !%w[platformer platform coin hazard section ingot_icon].include?(stem)
           path.unlink
         elsif @language == "rb" && stem == "platformer"
           # Keep the coin-only workload shared with GDScript and C#.
