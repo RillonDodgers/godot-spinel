@@ -6,7 +6,7 @@ Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ru
 
 ## First build on Apple Silicon or Linux x86-64
 
-Install mise, Python 3, Spinel 2026.12.22.1 and Ruby with RubyGems. The formatters also need uv or pipx. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make. Have the matching Spinel source tree in `../spinel` or `~/Downloads/spinel-2026.12.22.1`. The Downloads copy takes priority. For another location set `SPINEL_SRC` before the first build.
+Install mise, Spinel 2026.12.22.1 and Ruby with RubyGems. Use the Ruby version pinned in `mise.toml`. SCons runs through uv, and clang-format uses uv or pipx. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make. Have the matching Spinel source tree in `../spinel` or `~/Downloads/spinel-2026.12.22.1`. The Downloads copy takes priority. For another location set `SPINEL_SRC` before the first build.
 
 From the repository root, review and trust the mise configuration if prompted. The first build downloads pinned godot-cpp sources using authenticated GitHub CLI when installed, or Git otherwise.
 
@@ -43,7 +43,7 @@ On Apple Silicon, complete the first build above and install the **Godot 4.8 sta
 
 1. Save the scripts and scenes. Open **Project → Export** and select the included **macOS** preset.
 2. Click **Export Project**, choose an `.app` path outside `demo/` and uncheck **Export With Debug** for release. Both settings compile optimized Ruby. The first export also builds the release godot-cpp archive.
-3. Move the entire app anywhere and open it. The player needs no separate Godot, Ruby, Spinel, Python or mise installation.
+3. Move the entire app anywhere and open it. The player needs no separate Godot, Ruby, Spinel or mise installation.
 
 After the first build, these commands export, verify and open the release app from the repository root.
 
@@ -197,17 +197,17 @@ get_ray_cast_2d("Ray").force_raycast_update
 Godot::InputMap.has_action("ui_left")
 ```
 
-Edit `FAMILIES` and `PROFILES` in [selection.py](src/selection.py) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md). Run `SPINEL_PROFILE=expanded mise run coverage` to inspect exclusions for the expanded profile in `build/coverage.txt`.
+Edit `FAMILIES` and `PROFILES` in [selection.rb](src/selection.rb) to try another batch. A trailing `+` includes runtime descendants. Typed child access and singleton calls do not add script attachment bases. See the [current build costs](benchmarks/compilation.md). Run `SPINEL_PROFILE=expanded mise run coverage` to inspect exclusions for the expanded profile in `build/coverage.txt`.
 
 ## Performance on Apple Silicon
 
-To measure compilation and save-to-first-tick latency on Apple Silicon, run `mise exec -- python3 -B -m benchmarks.profiles` after the first build. See the [compilation report](benchmarks/compilation.md) for the profile comparison, sample counts and cache settings.
+To measure compilation and save-to-first-tick latency on Apple Silicon, run `mise exec -- ruby benchmarks/profiles.rb` after the first build. See the [compilation report](benchmarks/compilation.md) for the profile comparison, sample counts and cache settings.
 
 After the first build and macOS template setup, run `mise run benchmark`. It exports temporary release projects for Ruby and typed GDScript, plus C# when the local .NET kit is present. Results go to `build/bench/results.json`. See the [benchmark report](benchmarks/README.md) for the .NET setup, baseline comparison, profiler, memory run and limitations. No benchmark scripts enter the demo.
 
 ## Run the tests
 
-Install the Ruby `rbs` gem and CLI. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
+The suite uses Minitest and the `rbs` gem and CLI. If needed, run `mise exec -- gem install minitest rbs`. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
 
 Use `mise run test --display` to include the mouse mode check on a native display. The standalone export check runs on Apple Silicon when the Godot 4.8 macOS template is installed and requires an English editor UI. The runner reports skipped checks. See [test isolation](docs/architecture.md#test-isolation) for fixture and cache handling.
 
@@ -217,4 +217,4 @@ Control, Label, Camera2D, Sprite2D, AnimatedSprite2D, BaseButton, Button, Timer,
 
 ## Contributing
 
-See [how Godot runs compiled Ruby](docs/architecture.md) for the generator, bridge, reload and export implementation. The [roadmap](docs/roadmap.md) lists proposed work and acceptance checks. Use `git log --oneline` for project history or `git log -p -- src/bindings.py` to trace changes to the generator.
+See [how Godot runs compiled Ruby](docs/architecture.md) for the generator, bridge, reload and export implementation. The [roadmap](docs/roadmap.md) lists proposed work and acceptance checks. Use `git log --oneline` for project history or `git log -p -- src/bindings.rb` to trace changes to the generator.
