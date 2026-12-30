@@ -16,6 +16,9 @@ class RBSTest < Minitest::Test
     signatures = File.read(SIGNATURES).scan(/^  class (\w+)(?: < \w+)?\n(.*?)^  end$/m).to_h
     source = File.read("build/bindings.rb")
     assert system(RbConfig.ruby, "-c", "build/bindings.rb")
+    assert_includes signatures.fetch("Node"), "def get_node_or_null: (String) -> Node?"
+    assert_includes signatures.fetch("Node"), "def get_node: (String) -> Node"
+    refute_includes signatures.fetch("Node"), "def get_node_2d:"
     compiled = {}
     owner = nil
     source.each_line do |line|

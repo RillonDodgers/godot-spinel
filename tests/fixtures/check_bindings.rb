@@ -24,6 +24,8 @@ class CheckBindings < Godot::SceneTree
     other.set_script("")
     plain = player.get_node("Other")
     plain.position = Godot::Vector2.new(7.0, 0.0)
+    GC.start
+    raise "detachment invalidated a held reference" unless other.position.x == 7.0
     plain.set_script("res://player.rb")
     replacement = player.get_node("Other")
     if plain.is_a?(Player) || !replacement.is_a?(Player) || replacement.equal?(other) || replacement.position.x != 7.0
@@ -76,7 +78,7 @@ class CheckBindings < Godot::SceneTree
     label = get_node("Children/Score")
     unless camera && @sprite && label && root.get_node_or_null("Missing").nil? &&
            !root.get_node("Sprite").is_a?(Godot::Label) && !root.get_node("Score").is_a?(Godot::Node2D)
-      puts "FAIL: typed child lookup"
+      puts "FAIL: required and optional child lookup"
       quit(1)
       return
     end
@@ -139,7 +141,7 @@ class CheckBindings < Godot::SceneTree
       puts "FAIL: freed child resolved"
       quit(1)
     else
-      puts "PASS: typed children, zoom, flip, text and freed IDs"
+      puts "PASS: concrete children, zoom, flip, text and freed IDs"
       quit(0)
     end
   end
