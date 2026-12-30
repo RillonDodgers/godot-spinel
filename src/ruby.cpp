@@ -1,4 +1,5 @@
 #include "scripts.h"
+#include "fingerprint.h"
 #if !defined(SPINEL_STATIC_GAME) && !defined(_WIN32)
 #include <dlfcn.h>
 #endif
@@ -270,7 +271,8 @@ static Error load_game(const char *prepared = nullptr) {
     auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(dlsym(candidate, "spinel_game")) : nullptr;
     const GameAPI *next = query ? query() : nullptr;
 #endif
-    bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
+    bool valid = next && next != game && next->abi == GAME_ABI && next->bindings &&
+                 std::strcmp(next->bindings, SPINEL_BINDINGS) == 0 && next->current_id == gs_current_id &&
                  next->initialize && next->dispatch && next->scripts && next->initialize();
 #ifndef _WIN32
     sigaction(SIGSEGV, &segv, nullptr);

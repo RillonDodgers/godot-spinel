@@ -1,4 +1,5 @@
 require_relative "src/build_native"
+require_relative "src/prepare"
 
 module Spinel
   CPP = "build/cpp"

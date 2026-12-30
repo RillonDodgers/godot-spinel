@@ -1,4 +1,5 @@
 #include "scripts.h"
+#include "fingerprint.h"
 
 #ifdef _WIN32
 extern "C" __declspec(dllimport) uint64_t gs_current_id();
@@ -16,6 +17,6 @@ extern "C" int run_ruby(int, int64_t, int, double, int, int64_t);
 #include "scripts.inc"
 
 extern "C" GAME_EXPORT const GameAPI *spinel_game() {
-    static const GameAPI api = {GAME_ABI, script_count, scripts, current_id_address(), initialize_ruby, run_ruby};
+    static const GameAPI api = {GAME_ABI, SPINEL_BINDINGS, script_count, scripts, current_id_address(), initialize_ruby, run_ruby};
     return &api;
 }

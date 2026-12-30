@@ -1,5 +1,6 @@
 require "minitest/autorun"
 require_relative "../src/generate"
+require_relative "../src/bindings"
 
 class CompilerBindingsTest < Minitest::Test
   include Spinel

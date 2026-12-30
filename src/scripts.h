@@ -5,7 +5,7 @@ namespace godot { class StringName; }
 
 // Only borrowed, immutable data and C function pointers cross the module boundary.
 // Increment this version when changing the table, dispatch or binding ABI.
-constexpr uint32_t GAME_ABI = 2;
+constexpr uint32_t GAME_ABI = 3;
 
 struct ScriptInfo {
     const char *path;
@@ -21,6 +21,7 @@ struct ScriptInfo {
 
 struct GameAPI {
     uint32_t abi;
+    const char *bindings;
     unsigned script_count;
     const ScriptInfo *scripts;
     uint64_t (*current_id)();

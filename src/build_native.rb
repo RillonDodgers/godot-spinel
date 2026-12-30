@@ -109,8 +109,8 @@ module Spinel
       defines << "-DSPINEL_STANDALONE" if WINDOWS
       [
         CompileUnit.new(@collector, "src/module_gc.c", cc + %W[-O2 -ffp-contract=off -fPIC -I#{RUNTIME} -I#{RUNTIME}/regexp -I#{RUNTIME}/regexp/shim], "#{RUNTIME}/sp_gc.c", RUNTIME_ARCHIVE),
-        CompileUnit.new(bridge, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines, "src/scripts.h", "build/bindings.inc", "build/export_rules.inc", @archive),
-        CompileUnit.new(@scripts, "src/module.cpp", cxx + %w[-std=c++17 -Ibuild -fPIC -fvisibility=hidden], "build/scripts.inc", "src/scripts.h"),
+        CompileUnit.new(bridge, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines, "src/scripts.h", "build/fingerprint.h", "build/bindings.inc", "build/export_rules.inc", @archive),
+        CompileUnit.new(@scripts, "src/module.cpp", cxx + %w[-std=c++17 -Ibuild -fPIC -fvisibility=hidden], "build/scripts.inc", "build/fingerprint.h", "src/scripts.h"),
       ]
     end
 

@@ -1,6 +1,7 @@
 require "digest"
 require "fileutils"
-require_relative "bindings"
+require "json"
+require "open3"
 require_relative "exports"
 
 module Spinel
@@ -29,22 +30,6 @@ module Spinel
     File.write(path, text) unless File.exist?(path) && File.read(path) == text
   end
 
-  BINDING_OUTPUTS = %w[binding-names.json profile.json bindings.rbs spinel.rbs bindings.inc bindings.rb wrappers.json bindings-skipped.txt].map { "build/#{it}" }
-
-  def binding_metadata
-    cache = BINDING_OUTPUTS.first
-    inputs = %w[src/selection.rb src/candidates.rb build/extension_api.json src/bindings.rb src/binding_rbs.rb .rufo .clang-format mise.toml] + [__FILE__]
-    if BINDING_OUTPUTS.all? { File.exist?(it) } && inputs.all? { File.mtime(it) < File.mtime(cache) }
-      data = JSON.load_file(cache)
-      return data.fetch("reserved") if data["profile"] == profile
-    end
-    # Invalidate before switching profiles so failed builds cannot reuse mixed outputs.
-    FileUtils.rm_f(cache)
-    reserved = generate_bindings(&method(:update)).transform_values(&:sort)
-    File.write(cache, JSON.generate(profile: profile, reserved: reserved))
-    reserved
-  end
-
   def ruby_files
     Dir.glob("demo/**/*.rb").reject { it.start_with?("demo/addons/") }.sort
   end
@@ -62,7 +47,7 @@ module Spinel
       digest = sources.hexdigest + "\n"
       stamp = "build/scripts.sha256"
       inputs = %w[build/binding-names.json src/game.rb src/exports.rb] + [__FILE__]
-      outputs = %w[ruby-sources.sha256 entry.rb scripts.inc export_rules.inc compiled.rb]
+      outputs = %w[ruby-sources.sha256 entry.rb scripts.inc compiled.rb]
       return if File.exist?(stamp) && File.read(stamp) == digest &&
                 outputs.all? { File.exist?("build/#{it}") } && inputs.all? { File.mtime(it) < File.mtime(stamp) }
       FileUtils.rm_f(stamp)
@@ -74,7 +59,6 @@ module Spinel
       write_entry
       table = ["static const ScriptInfo scripts[] = {", *@scripts.map(&:metadata), "};", "const unsigned script_count = #{@scripts.size};", ""]
       Spinel.update("build/scripts.inc", table.join("\n"))
-      write_export_rules
       support = File.read("src/game.rb") + "\n" + File.read("build/entry.rb")
       index = JSON.load_file("build/wrappers.json")
       Spinel.update("build/compiled.rb", Spinel.compiler_bindings(index, files.values.join("\n"), support))
@@ -88,10 +72,10 @@ module Spinel
       return if classes.empty?
       abort "#{file}: unsupported script path" unless path.match?(%r{\A[a-zA-Z0-9_ /-]+\.rb\z})
       name, base = classes.first
-      abort "#{file}: expected one Godot subclass from #{BASES}" unless classes.size == 1 && BASES.include?(base)
+      abort "#{file}: expected one Godot subclass from #{@reserved.keys}" unless classes.size == 1 && @reserved.key?(base)
       abort "#{file}: duplicate class #{name}" if @scripts.any? { it.name == name }
       methods = source.scan(/^\s*def\s+(_\w+)\b/).flatten.to_set
-      exports = Spinel.parse_exports(source, file, RESERVED | @reserved.fetch(base))
+      exports = Spinel.parse_exports(source, file, @reserved.fetch(base))
       abort "#{file}: exports require an attached node" if exports.any? && base == "SceneTree"
       Script.new(path, name, base, methods, exports)
     end
@@ -121,15 +105,6 @@ module Spinel
       Spinel.update("build/entry.rb", lines.join("\n") + "\n")
     end
 
-    def write_export_rules
-      rules = ["static const char *export_pattern = #{DECLARATION.to_json};",
-               "static const struct { const char *base, *names; } export_reserved[] = {"]
-      BASES.each do |base|
-        names = (RESERVED | @reserved.fetch(base)).sort.join(" ")
-        rules << %Q[    {"#{base}", #{" #{names} ".to_json} },]
-      end
-      Spinel.update("build/export_rules.inc", rules.push("};", "").join("\n"))
-    end
   end
 
   Script = Data.define(:path, :name, :base, :methods, :exports) do
