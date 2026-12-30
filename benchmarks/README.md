@@ -48,7 +48,7 @@ The C# project uses the editor's local GodotSharp NuGet packages and a custom te
 - The scene batch instantiates a cached PackedScene, attaches it, connects one hidden handler and immediately frees the node 1,000 times. A separate batch emits the zero-argument signal on one connected instance from the common driver. Both include Godot and driver overhead. Gameplay also exercises body arguments.
 - For real process callbacks, 2,000 scripted nodes increment a counter. Each publishes its count at tick 300 for validation. Exclude 49 warm-up frames and that final publication frame. An empty frame loop provides a control.
 - The scrolling run uses the original Ruby demo and equivalent typed ports on the same scenes. Every 180 physics steps the driver starts the next section, moves, jumps and runs toward a hazard. After 1,800 warm-up steps, 16,200 timed steps include streaming, collisions, HUD updates, signals and respawns. The driver checks the section two ahead each time and hashes rounded positions and score each tick. Every run must yield 100 jumps, 72 resets, 100 points, 100 section checks and hash 666048277. World creation and final teardown fall outside the frame timer.
-- The driver rejects incorrect results even in release builds. Python checks state agreement across processes. For each process, the runner computes nearest-rank percentiles after warm-up and throughput using total elapsed time. Summaries use medians across processes, with no timing thresholds. The 1 µs clock especially limits empty-frame precision. RSS is sampled externally with ps about every 100 ms. Short peaks can be missed.
+- The driver rejects incorrect results even in release builds. The Ruby runner checks state agreement across processes. For each process, the runner computes nearest-rank percentiles after warm-up and throughput using total elapsed time. Summaries use medians across processes, with no timing thresholds. The 1 µs clock especially limits empty-frame precision. RSS is sampled externally with ps about every 100 ms. Short peaks can be missed.
 
 ## Measurements on the M1 Pro
 
@@ -112,7 +112,7 @@ Ruby is a reasonable choice for this platformer, numeric simulation and thousand
 
 ## Editor iteration
 
-One disposable `check_iteration.py` run per bridge on this Mac gave the following wall times. Warm builds reuse the host. The automatic Play comparison uses the recorded 8.4 acceptance result and the current 20-replacement `check_auto_reload.py` run. Small differences are within normal run-to-run variation.
+One disposable incremental build check run per bridge on this Mac gave the following wall times. Warm builds reuse the host. The automatic Play comparison uses the recorded 8.4 acceptance result and the current 20-replacement automatic reload check run. Small differences are within normal run-to-run variation.
 
 | Operation, ms | 8.4 | 8.5 |
 | --- | ---: | ---: |
