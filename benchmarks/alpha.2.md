@@ -14,3 +14,7 @@ The binding scene used a different z-index assignment and expectation on every s
 Most of the extra edit time comes from compiling the concrete class factories and the resulting C. The median Spinel phase was 4.69 seconds and the median editor C compilation phase was 4.13 seconds. Sharing the inherited existing-ID initializer for classes never named in the project reduced the Spinel phase from about 6.9 seconds in an earlier build. No runtime type discovery in Ruby is required.
 
 Use `ruby tests/run.rb --node Camera3D` or `ruby tests/run.rb --family Camera3D` for generated checks. Use `mise run focus runtime` for construction, conversions, native overrides and lifetime edge cases. The full regression command includes clean build comparisons, editor saves, module swaps, the generated inventory and standalone export when available. The ZIP tests run independently in temporary projects.
+
+## Release run
+
+`mise run test --display --jobs 4` completed in 255.01 seconds with 95 tests and 90,720 assertions. The generated inventory explicitly reported the XR-only constructor skip. The 20 live saves had a median of 9.146 seconds while other integration projects ran. The separate `mise run test-package` command took 77.97 seconds including build time and waiting for the shared build lock. Its five offline tests took 59.96 seconds.

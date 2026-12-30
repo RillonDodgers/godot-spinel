@@ -44,6 +44,7 @@ Both Play and the editor build automatically. Use `mise tasks` to list the comma
 | `mise run package` | Build the native editor ZIP and checksum in `build/` |
 | `mise run test-package` | Build and test the extracted ZIP in temporary projects |
 | `mise run test` | Run the [Unix regression suite](#run-the-tests) |
+| `mise run test --display --jobs 4` | Include the native mouse check and run up to four isolated integration suites concurrently |
 | `mise run benchmark` | Compare standalone games on Apple Silicon |
 | `mise run coverage` | Write the binding report to `build/coverage.txt` |
 | `mise run export` | Build and verify `build/Platformer.app` on Apple Silicon |
@@ -250,6 +251,7 @@ The Ruby suites use Minitest. The full suite also uses the `rbs` gem and CLI. In
 | `mise exec -- ruby tests/unit/test_packaging.rb` | Packaging rules without a native build or Godot |
 | `mise exec -- ruby tests/unit/test_packaging.rb -n test_checksum_uses_archive_basename_and_two_spaces` | One named Minitest case |
 | `mise run test` | Unit tests, build CLI checks, a build and the integration suites |
+| `mise run test --display --jobs 4` | Include the native mouse check and run up to four isolated integration suites concurrently |
 | `mise run test-package` | Build the ZIP and test the extracted add-on in offline projects on any supported host |
 | `mise exec -- ruby tests/package.rb` | Test the existing ZIP without rebuilding it |
 
