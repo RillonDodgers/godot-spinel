@@ -311,8 +311,9 @@ static Error load_game(const char *prepared = nullptr) {
 
 static const ScriptInfo *find_script(const String &path) {
     if (!game) return nullptr;
+    const auto utf8 = path.utf8();
     for (unsigned i = 0; i < game->script_count; ++i)
-        if (path == game->scripts[i].path) return &game->scripts[i];
+        if (std::strcmp(utf8.get_data(), game->scripts[i].path) == 0) return &game->scripts[i];
     return nullptr;
 }
 

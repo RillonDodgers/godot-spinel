@@ -65,7 +65,7 @@ class PackageCheck
   def scripts(project)
     (project / "lib/nested").mkpath
     (project / "lib/nested/helper.rb").write("module Helper\n  def self.value\n    5\n  end\nend\n")
-    (project / "player.rb").write(<<~RUBY)
+    (project / "café player.rb").write(<<~RUBY)
       require_relative "lib/nested/helper"
       class Player < Godot::Node2D
         export :speed, default: 1
@@ -76,7 +76,7 @@ class PackageCheck
     RUBY
     (project / "main.tscn").write(<<~SCENE)
       [gd_scene load_steps=3 format=3]
-      [ext_resource type="Script" path="res://player.rb" id="1"]
+      [ext_resource type="Script" path="res://café player.rb" id="1"]
       [ext_resource type="Script" path="res://observe.gd" id="2"]
       [node name="Player" type="Node2D"]
       script = ExtResource("1")
@@ -109,6 +109,10 @@ class PackageCheck
     missing = @root / "missing"
     godot(project, "--editor", env: {"MISE_DATA_DIR" => missing.to_s, "EXPECT_ERROR" => "ruby@4.1.0"})
     assert(!game.exist? && missing.glob("installs/**/*").empty?)
+    # Only the where check should run, even with an apparent Ruby install.
+    (missing / "installs/ruby/4.1.0/bin").mkpath
+    godot(project, "--editor", env: {"MISE_DATA_DIR" => missing.to_s, "EXPECT_ERROR" => "spinel@2026.12.22.1"})
+    assert(!game.exist? && !(missing / "installs/spinel").exist?)
     godot(project, "--editor", env: {"TEST_MISE" => @mise})
     assert(game.file?)
     scripts(project)
@@ -119,7 +123,7 @@ class PackageCheck
     assert((project / ".godot/result-42").read != (project / ".godot/result-49").read)
     previous = game.binread
     project_config(project, "build")
-    player = project / "player.rb"
+    player = project / "café player.rb"
     source = player.read
     player.write(source.sub("self.position =", "self.position = )"))
     godot(project, "--editor", env: {"EXPECT_ERROR" => "player.rb:"})
