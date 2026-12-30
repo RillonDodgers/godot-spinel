@@ -51,6 +51,6 @@ Look for **App installed** and your bundle ID. Open **Spinel Pulse** manually. T
 ## Adapt the example
 
 - Edit [main.rb](../examples/pulse/main.rb) and [main.tscn](../examples/pulse/main.tscn) or change the main scene in [project.godot](../examples/pulse/project.godot). Update the display name and supply a valid icon. A missing icon can stop the iOS export.
-- Keep the archive name in [pulse.gdextension](../examples/pulse/pulse.gdextension) aligned with [tools/ios.py](../tools/ios.py). The `pulse` profile adds RenderingServer to the demo bindings. Touch input uses Godot’s mouse emulation.
+- Keep the archive name in [pulse.gdextension](../examples/pulse/pulse.gdextension) aligned with [tools/ios.rb](../tools/ios.rb). The `pulse` profile adds RenderingServer to the demo bindings. Touch input uses Godot’s mouse emulation.
 - Repeat export and signing after Ruby changes. The script is compiled into the app. Replacing the resource pack alone leaves the old code in place.
 - This experimental preset includes Ruby source in the pack. Treat the output as a development build. The example does not implement source stripping or App Store distribution.
