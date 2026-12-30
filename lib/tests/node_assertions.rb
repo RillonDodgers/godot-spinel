@@ -5,11 +5,16 @@ require "json"
 class NodeAssertions
   attr_reader :nodes
 
-  def initialize(api)
+  def initialize(api, family: nil, node: nil)
     core = api.fetch("classes").select { it.fetch("api_type") == "core" }
     children = core.group_by { it["inherits"] }
     @nodes = [core.find { it.fetch("name") == "Node" } || raise("Node missing")]
-    @nodes.each { |node| @nodes.concat(children.fetch(node["name"], [])) }
+    @nodes.each { |entry| @nodes.concat(children.fetch(entry["name"], [])) }
+    return unless family || node
+    root = nodes.find { it["name"] == (family || node) }
+    raise ArgumentError, "Unknown runtime node #{family || node}" unless root
+    @nodes = [root]
+    @nodes.each { |entry| @nodes.concat(children.fetch(entry["name"], [])) } if family
   end
 
   def source
@@ -19,10 +24,22 @@ class NodeAssertions
     lines.push(%Q[    puts "PASS: #{nodes.size} runtime node classes"], "    quit(0)", "  end")
     batches.each_with_index do |batch, i|
       lines << "  def batch_#{i}"
-      batch.each { |node| lines.concat(assertions(node)) }
+      batch.each do |node|
+        lines.concat(assertions(node))
+        lines << %Q[    puts "CHECKED #{node.fetch("name")}"] unless node["name"] == "OpenXRRenderModelManager"
+      end
       lines << "  end"
     end
     lines.push("end", "").join("\n")
+  end
+
+  def verify(log)
+    expected = nodes.map { it.fetch("name") }.sort
+    checked = log.scan(/^CHECKED (\w+)$/).flatten
+    checked << "OpenXRRenderModelManager" if log.include?("SKIP: OpenXRRenderModelManager requires XR")
+    checked.sort!
+    return if expected == checked
+    raise "Missing #{expected - checked}, unexpected #{checked - expected}, repeated #{checked.tally.select { |_, n| n > 1 }.keys}"
   end
 
   private
@@ -34,7 +51,7 @@ class NodeAssertions
       return ['    if Godot::Engine.has_singleton("OpenXRRenderModelExtension")',
               '      manager = Godot::OpenXRRenderModelManager.new',
               '      raise "XR manager" unless manager.is_a?(Godot::Node)',
-              '      manager.queue_free', '    else', '      puts "SKIP: OpenXRRenderModelManager requires XR"', '    end']
+              '      manager.queue_free', '      puts "CHECKED OpenXRRenderModelManager"', '    else', '      puts "SKIP: OpenXRRenderModelManager requires XR"', '    end']
     end
     if node.fetch("is_instantiable")
       [

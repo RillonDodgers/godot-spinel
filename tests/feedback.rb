@@ -5,6 +5,8 @@ require "fileutils"
 samples = Integer(ARGV.fetch(0, "3"))
 abort "Use an odd, positive sample count" unless samples.positive? && samples.odd?
 FileUtils.mkdir_p("build")
+path = "build/test-times.json"
+previous = File.exist?(path) ? JSON.load_file(path).fetch("results") : {}
 results = {}
 { "unit" => [5, "--unit"], "bindings" => [15, "--scene", "bindings"] }.each do |name, (budget, *args)|
   times = (0..samples).map do |n|
@@ -15,9 +17,11 @@ results = {}
   end
   first = times.shift
   median = times.sort[samples / 2]
-  results[name] = { first:, samples: times, median:, budget: }
+  baseline = previous.dig(name, "median")
+  delta = (median - baseline).round(3) if baseline
+  results[name] = { first:, samples: times, median:, budget:, previous_median: baseline, change: delta }
   warn "#{name} exceeded #{budget}s" if median > budget
 end
 report = JSON.pretty_generate(platform: RUBY_PLATFORM, ruby: RUBY_VERSION, results:)
-File.write("build/test-times.json", report + "\n")
+File.write(path, report + "\n")
 puts report

@@ -14,7 +14,7 @@ class FamiliesTest < IntegrationTest
     build("Generated nodes")
     compiled = game_cache(root) / "compiled.rb"
     assert_includes compiled.read, "def force_raycast_update"
-    assert_godot(@project, "--script", "all_nodes.rb")
+    matrix.verify(assert_godot(@project, "--script", "all_nodes.rb"))
     assert_godot(@project, "--script", "check.gd")
     files = %w[bindings.rb bindings.rbs bindings.inc wrappers.json].map { @cache / it }
     stamps = files.to_h { [it, it.mtime] }

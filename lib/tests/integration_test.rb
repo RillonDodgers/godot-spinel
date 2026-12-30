@@ -19,8 +19,10 @@ class IntegrationTest < Minitest::Test
     log, status = GodotRunner.new(project).capture(*args, **options)
     assert status.success?, log
     refute_includes log, "ERROR:", log
+    refute_match(/Ruby (?:initialization )?error /, log, log)
     assert_includes log, "PASS:", log
-    puts log.lines.find { it.include?("PASS:") }
+    puts log.lines.grep(/^(?:PASS|SKIP):/)
+    log
   end
 end
 

@@ -2,14 +2,16 @@ require "optparse"
 require_relative "../lib/command"
 
 display = unit = false
-scene = nil
+scene = node = family = nil
 started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 OptionParser.new do |parser|
   parser.on("--unit", "Run just the fast Ruby tests") { unit = true }
+  parser.on("--node CLASS", "Compile one generated node check") { node = it }
+  parser.on("--family CLASS", "Compile checks for one runtime subtree") { family = it }
   parser.on("--scene NAME", "Run one integration check") { scene = it }
   parser.on("--display", "Also test native mouse mode") { display = true }
   parser.parse!
-  abort parser.to_s unless ARGV.empty?
+  abort parser.to_s unless ARGV.empty? && [unit, scene, node, family].count { it } <= 1
 end
 
 def integration(name, env = {})
@@ -17,6 +19,10 @@ def integration(name, env = {})
 end
 
 at_exit { warn format("Test command: %.2f s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) }
+if node || family
+  integration("generated", "SPINEL_NODE" => node, "SPINEL_FAMILY" => family)
+  exit
+end
 if scene
   abort "Unknown scene check: #{scene}" unless File.read("tests/integration/test_scenes.rb").lines.any? { it.strip == "def test_#{scene}" }
   Command.run({ "SPINEL_FOCUSED" => "1", "SPINEL_TEST_DISPLAY" => display ? "1" : "0" },
