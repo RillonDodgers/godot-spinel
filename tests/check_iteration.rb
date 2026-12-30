@@ -27,18 +27,18 @@ class IterationCheck
     script = @project / "added.rb"
     script.write(<<~SOURCE)
       class Added < Godot::SceneTree
-  def _initialize
-    add_scene("res://player.tscn", "Player")
-    node = get_node_2d("Player")
-    node.skew = 0.25
-    if (node.skew - 0.25).abs < 0.001
-      puts "PASS: added script and newly referenced property"
-      quit(0)
-    else
-      quit(1)
-    end
-  end
-end
+        def _initialize
+          add_scene("res://player.tscn", "Player")
+          node = get_node_2d("Player")
+          node.skew = 0.25
+          if (node.skew - 0.25).abs < 0.001
+            puts "PASS: added script and newly referenced property"
+            quit(0)
+          else
+            quit(1)
+          end
+        end
+      end
     SOURCE
     %w[Add Rename Remove].each do |change|
       if change == "Rename"
