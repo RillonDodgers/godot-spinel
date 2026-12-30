@@ -1,7 +1,7 @@
 require "digest"
 require "optparse"
 require "tempfile"
-require_relative "../tools/project"
+require_relative "../lib/project"
 
 module GameplayBench
   HERE = Pathname(__dir__)
@@ -58,16 +58,16 @@ module GameplayBench
 
     def metadata
       results = {
-        "cpu" => output("sysctl", "-n", "machdep.cpu.brand_string"),
-        "os" => output("sw_vers"),
-        "spinel" => output("spinel", "--version"),
-        "compiler" => output("cc", "--version"),
-        "ref" => output("git", "rev-parse", "HEAD"),
+        "cpu" => Command.output("sysctl", "-n", "machdep.cpu.brand_string"),
+        "os" => Command.output("sw_vers"),
+        "spinel" => Command.output("spinel", "--version"),
+        "compiler" => Command.output("cc", "--version"),
+        "ref" => Command.output("git", "rev-parse", "HEAD"),
         "flags" => "-O2 template_release arm64 --headless --fixed-fps 60",
         "runs" => [],
         "bridge_sha256" => Digest::SHA256.file("src/ruby.cpp").hexdigest,
       }
-      results["sdk"] = output("dotnet", "--version") if @languages.include?("cs")
+      results["sdk"] = Command.output("dotnet", "--version") if @languages.include?("cs")
       results
     end
 
@@ -104,7 +104,7 @@ module GameplayBench
     def initialize(root, language)
       @root, @language = root, language
       @project = copy_project(root)
-      @engine = output("mise", "which", "godot")
+      @engine = Command.output("mise", "which", "godot")
     end
 
     def build
@@ -198,7 +198,7 @@ module GameplayBench
 
     def export
       dest = @root / "Bench.app"
-      log, status = capture(@engine, "--headless", "--path", @project, "--export-release", "macOS", dest, chdir: @project, timeout: 240)
+      log, status = Command.capture(@engine, "--headless", "--path", @project, "--export-release", "macOS", dest, chdir: @project, timeout: 240)
       errors = log.lines.grep(/ERROR:/)
       raise log unless status.success?
       if @language == "cs" && errors.size == 1 && errors.first.start_with?("ERROR: Export .NET Project: Failed to build project.")

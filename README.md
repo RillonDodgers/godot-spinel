@@ -230,7 +230,17 @@ After the first build and macOS template setup, run `mise run benchmark`. It exp
 
 ## Run the tests
 
-Run `mise run test-package` on any supported host. Use Linux or Apple Silicon for the full suite because its project helper creates symlinks. The suite uses Minitest and the `rbs` gem and CLI. If needed, run `mise exec -- gem install minitest rbs`. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
+The Ruby suites use Minitest. The full suite also uses the `rbs` gem and CLI. Install missing dependencies with `mise exec -- gem install minitest rbs`.
+
+| Command | What it runs |
+| --- | --- |
+| `mise exec -- ruby tests/unit/test_packaging.rb` | Packaging rules without a native build or Godot |
+| `mise exec -- ruby tests/unit/test_packaging.rb -n test_checksum_uses_archive_basename_and_two_spaces` | One named Minitest case |
+| `mise run test` | Unit tests, build CLI checks, a build and the integration suites |
+| `mise run test-package` | Build the ZIP and test the extracted add-on in offline projects on any supported host |
+| `mise exec -- ruby tests/package.rb` | Test the existing ZIP without rebuilding it |
+
+Use Linux or Apple Silicon for the full suite because the project helper creates symlinks. Leave demo scenes at their checked-in defaults. The runner stops after a failing suite. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
 
 Use `mise run test --display` to include the mouse mode check on a native display. The standalone export check runs on Apple Silicon when the Godot 4.8 macOS template is installed and requires an English editor UI. The runner reports skipped checks. See [test isolation](docs/architecture.md#test-isolation) for fixture and cache handling.
 

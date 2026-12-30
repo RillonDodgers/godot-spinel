@@ -20,7 +20,7 @@ The [native builder](../src/build_native.rb) stages each link. On Windows it ret
 
 Run the [source build prerequisites](../README.md#first-build-on-apple-silicon-or-linux-x86-64) or [Windows setup](../README.md#run-the-demo-on-windows-x64) on each native host. Use separate checkouts, dependency installations and caches. On WSL keep the Linux checkout under the Linux home directory. Only the final ZIPs and checksums are portable release files.
 
-[Preparation](../src/prepare.rb) generates the default 2D profile, export rules and bridge. Changing the profile requires matching bridge and metadata. The [packager](../tools/package.rb) stages an explicit list under `addons/godot_spinel/`.
+[Binding generation](../lib/build/bindings.rb) prepares the default 2D profile and export rules for the [native bridge](../lib/build/bridge.rb). Changing the profile requires matching bridge and metadata. The [packager](../lib/build/packaging.rb) stages an explicit list under `addons/godot_spinel/`.
 
 - `plugin.gd`, `plugin.cfg` and `spinel.gdextension` include both UID sidecars. The descriptor selects one editor architecture and bounds compatibility to 4.8.
 - `sdk/.gdignore` hides the driver, manifest, native inputs, Ruby support and bindings from Godot. The descriptor remains visible.
@@ -44,7 +44,7 @@ The [SDK driver](../src/sdk.rb) verifies the running Ruby, compiler version, run
 
 ## 4. Verify an installation
 
-Run `mise run test-package`. It builds the native ZIP and checksum, then runs [the package checks](../tests/package.rb) outside the checkout. Windows requires system tar. Unix requires zip and unzip. The separate `mise run test` suite uses Unix symlinks and checks optional profiles, generated signatures, gameplay, swapping and reload.
+Install Minitest with `mise exec -- gem install minitest` if needed. Run `mise run test-package` to build the native ZIP and checksum and run [the installation tests](../tests/integration/test_package_installation.rb) in temporary projects. Release CI runs `mise exec -- ruby tests/package.rb` directly to check the exact ZIP it will upload. Windows requires system tar. Unix requires zip and unzip. The separate `mise run test` suite uses Unix symlinks and checks optional profiles, generated signatures, gameplay, swapping and reload.
 
 The package checks cover a blank project, the Attach Script language selector before and after reopening, offline pins with conflicting defaults, a missing tool in an isolated data directory, a Unicode project path with spaces, nested helpers, Inspector overrides, two Play sessions, failure recovery, upgrade and cache deletion, export warnings and the platformer. The bridge hash must stay fixed. Godot 4.8 offered Ruby on first launch in the clean Windows and Linux tests. If an already open project has not discovered the extension, allow one editor restart.
 
@@ -52,7 +52,7 @@ For a desktop release check, extract into an unrelated project, enable Spinel Bu
 
 ## 5. Release
 
-Set `Spinel::VERSION` in [prepare.rb](../src/prepare.rb) and push a matching version tag such as `v0.1.0-preview.1`. The [release workflow](../.github/workflows/release.yml) runs only for version tags. It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
+Set `Build::SDK::VERSION` in [sdk.rb](../lib/build/sdk.rb) and push a matching version tag such as `v0.1.0-preview.1`. The [release workflow](../.github/workflows/release.yml) runs only for version tags. It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
 
 For a Godot Asset Store submission use the tested version, the installation guide and the MIT and third-party notices. Confirm the publisher account and review the store's package requirements before submitting. Track standalone exports, Windows live reload and additional architectures [separately](roadmap.md#later-work).
 

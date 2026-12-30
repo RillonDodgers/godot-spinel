@@ -1,5 +1,8 @@
-require_relative "../build"
-require_relative "project"
+require_relative "../lib/build/addon"
+require_relative "../lib/build/bindings"
+require_relative "../lib/build/bridge"
+require_relative "../lib/build/godot_cpp"
+require_relative "../lib/project"
 
 module IOS
   extend self
@@ -9,8 +12,7 @@ module IOS
   TARGET = %w[-target arm64-apple-ios16.0]
 
   def stage(team, bundle)
-    FileUtils.cp(%w[build.rb mise.toml .clang-format .rufo].map { ROOT / it }, ".", preserve: true)
-    Project.copy_tree(ROOT / "src", "src")
+    Project.stage_build(Pathname.pwd, source: ROOT)
     Project.copy_tree(ROOT / "examples/pulse", "demo", [".godot"])
     Dir.mkdir("demo/.godot")
     File.write("demo/.godot/extension_list.cfg", "res://pulse.gdextension\n")
@@ -24,18 +26,18 @@ module IOS
   end
 
   def compile_archive
-    Spinel.binding_metadata
-    cpp = Spinel.build_cpp("ios", "arm64", true, "platform=ios", "ios_min_version=16.0")
+    Build::Bindings.generate
+    cpp = Build::GodotCpp.build("ios", "arm64", release: true, options: %w[platform=ios ios_min_version=16.0])
     archive = "demo/libpulse.a"
-    native = Spinel.apple_game("../#{archive}", "release")
+    native = Build::Addon.apple_game("../#{archive}", "release")
     native.cc = [*SDK, "clang", *TARGET]
     native.cxx = [*SDK, "clang++", *TARGET, "-DSPINEL_STATIC_GAME"]
-    Spinel.run("gmake", "-j6", "CC=" + native.cc.join(" "), "lib/libspinel_rt_pic.a", chdir: "build/runtime")
-    bridge = Spinel.compile_bridge(cpp, true, native.cxx)
+    Command.run("gmake", "-j6", "CC=" + native.cc.join(" "), "lib/libspinel_rt_pic.a", chdir: "build/runtime")
+    bridge = Build::Bridge.compile(cpp, host: "ios", mode: "release", compiler: native.cxx)
     Dir.chdir("build") do
       Spinel::ScriptGenerator.new("../demo", ".", "../src").main
       native.compile
-      Spinel.run("xcrun", "libtool", "-static", "-o", "../#{archive}", "../#{bridge}", "../#{cpp}", *native.game_objects)
+      Command.run("xcrun", "libtool", "-static", "-o", "../#{archive}", "../#{bridge}", "../#{cpp}", *native.game_objects)
     end
   end
 
@@ -50,8 +52,8 @@ module IOS
       Dir.chdir(work) do
         stage(team, bundle)
         compile_archive
-        Spinel.run("godot", "--headless", "--path", "demo", "--import")
-        Spinel.run("godot", "--headless", "--path", "demo", "--export-release", "iOS", (OUTPUT / "Pulse.xcodeproj").to_s)
+        Command.run("godot", "--headless", "--path", "demo", "--import")
+        Command.run("godot", "--headless", "--path", "demo", "--export-release", "iOS", (OUTPUT / "Pulse.xcodeproj").to_s)
       end
     end
   end

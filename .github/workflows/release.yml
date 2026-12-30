@@ -64,6 +64,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise run package
+      - name: Install test dependencies
+        run: mise exec -- gem install minitest -v 6.1.0 --no-document
       - name: Test the exact ZIP in clean projects
         run: mise exec -- ruby tests/package.rb
       - uses: actions/upload-artifact@v7

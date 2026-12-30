@@ -4,11 +4,21 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 
 ## Generation and build
 
+The root [build script](../build.rb) shows the order of operations for each mode. [Build helpers](../lib/build/) handle the command line, caches, dependencies, native bridge and packaging. The [SDK driver](../src/sdk.rb) ships as the installed add-on’s own `build.rb`. Its dependencies are listed in [the SDK staging code](../lib/build/sdk.rb).
+
+The [bridge](../lib/build/bridge.rb) pairs each object file with its compiler definitions. The cache checks file timestamps, so macOS packages and releases need separate objects from development builds. The iOS exporter uses the release variant with its own compiler and links the resulting object into its static archive.
+
 The repository driver prepares the bridge, bindings and SDK under a maintainer lock. Windows and Linux use the same SDK driver for the demo and installed projects. It locks the project's `.godot/spinel/` cache and uses relative paths from there. On macOS the source build uses `build/` as its cache. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
 
 ## Test isolation
 
-`tools/project.rb` copies sources and the demo into disposable directories for tests and benchmarks. It shares the installed runtime and API dump and copies godot-cpp so regenerated headers stay local. Checks can overlay `tests/fixtures` on a copy. Normal gameplay and release builds discover the same scripts, with no test names in the generator or preset. The export check first verifies an ordinary app and then instruments a temporary copy to exercise the relocated game.
+[The runner](../tests/run.rb) loads Minitest cases from `tests/unit/` and starts integration suites in separate Ruby processes. Each optional binding profile has its own process. [Test helpers](../lib/tests/) manage temporary projects and check the results of Godot scripts. Each scene check has a named test and runs in a fresh Godot process. The suite builds and imports its project once.
+
+[Unit fixtures](../tests/support/) construct small Godot API records in Ruby. Keep these helpers outside `tests/fixtures/`, which is copied into the compiled demo. The [offline package project](../lib/tests/package_project.rb) installs the [sample game](../tests/package/game/) separately to exercise Unicode filenames and nested helpers.
+
+The reload test and profiling benchmark share [editor startup and shutdown](../lib/editor_session.rb). Each reads its own observer output and applies its own checks.
+
+[`lib/project.rb`](../lib/project.rb) stages the build script and its dependencies outside the disposable demo for tests and benchmarks. It shares the installed runtime and API dump and copies godot-cpp so regenerated headers stay local. Checks can overlay `tests/fixtures` on a copy. Normal gameplay and release builds discover the same scripts, with no test names in the generator or preset. The export check first verifies an ordinary app and then instruments a temporary copy to exercise the relocated game.
 
 ## Gameplay module replacement
 
@@ -28,7 +38,7 @@ Windows replaces locked gameplay DLLs between runs and disables the watcher. On 
 | `src/bindings.rb` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
 | `src/binding_rbs.rb` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
 | `src/api_coverage.rb` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
-| `src/prepare.rb` | Prepare bridge metadata, native libraries and SDK | `binding-names.json`, `fingerprint.h`, `export_rules.inc` |
+| `lib/build/bindings.rb` | Prepare bridge metadata and publish the index after all outputs are ready | `binding-names.json`, `fingerprint.h`, `export_rules.inc` |
 | `src/generate.rb` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
 | `src/exports.rb` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
@@ -42,7 +52,7 @@ Discovery and emission share the conversions in `TYPES`. Properties reuse valida
 
 Enums and flags retain their declared names through discovery. The native wrappers convert signed 64-bit values to the exact C++ enum or `BitField<T>`. A property declared as int may use a named getter when its setter agrees. Inherited getters must be enabled and visible. Rect2 and Transform2D cross as four and six scalar components respectively. Their Ruby constructors copy each Vector2.
 
-`tests/check_rbs.rb` validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
+[`tests/integration/test_rbs.rb`](../tests/integration/test_rbs.rb) validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
 
 Rufo and clang-format run when the API, generator, formatter pins or style files change. Only changed outputs are rewritten. The script digest includes helpers, renames and deletions outside addons and hidden directories. Plain helpers stay out of the attachment registry.
 

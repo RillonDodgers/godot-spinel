@@ -1,12 +1,13 @@
 require "pathname"
 require "tmpdir"
-require "open3"
+require_relative "command"
 require "json"
 
 module Project
-  extend self
   DRIVER = [RbConfig.ruby, "build.rb"]
   FIXTURES = Pathname("tests/fixtures")
+
+  module_function
 
   def temporary_project
     Dir.mktmpdir { |path| yield Pathname(path) }
@@ -27,10 +28,18 @@ module Project
     end
   end
 
+  def stage_build(root, source: Pathname.pwd)
+    files = %w[build.rb mise.toml .rufo .clang-format].map { source / it }
+    FileUtils.cp(files, root, preserve: true)
+    copy_tree(source / "src", root / "src", %w[__pycache__])
+    copy_tree(source / "lib/build", root / "lib/build")
+    FileUtils.cp(source / "lib/command.rb", root / "lib", preserve: true)
+  end
+
   def copy_project(root, fixtures: false, clean_cpp: false)
+    stage_build(root)
     project = root / "demo"
-    FileUtils.cp(%w[build.rb mise.toml .rufo .clang-format], root, preserve: true)
-    %w[demo src].each { |name| copy_tree(name, root / name, %w[.godot __pycache__ .export sdk bin libgame.* libspinel.*]) }
+    copy_tree("demo", project, %w[.godot __pycache__ .export sdk bin libgame.* libspinel.*])
     copy_tree(FIXTURES, project) if fixtures
     cache = root / "build"
     cache.mkdir
@@ -43,30 +52,5 @@ module Project
 
   def clock
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
-  end
-
-  def build(root, label)
-    puts label
-    start = clock
-    system(*DRIVER, "editor", "--timing", chdir: root, exception: true)
-    puts format("Wall time %.1f ms", (clock - start) * 1000)
-  end
-
-  def output(*command, **options)
-    text, status = Open3.capture2(*command.map(&:to_s), **options)
-    raise "#{command.first} failed: #{text}" unless status.success?
-    text.strip
-  end
-
-  def capture(*command, timeout:, env: {}, **options)
-    Open3.popen2e(env, *command.map(&:to_s), **options) do |input, stream, process|
-      input.close
-      reader = Thread.new { stream.read }
-      unless process.join(timeout)
-        Process.kill("KILL", process.pid) rescue nil
-        raise "Timeout after #{timeout}s running #{command}"
-      end
-      [reader.value, process.value]
-    end
   end
 end

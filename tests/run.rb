@@ -1,23 +1,5 @@
 require "optparse"
-require_relative "support"
-include Checks
-
-def scenes(display)
-  temporary_project do |root|
-    project = copy_project(root, fixtures: true)
-    system(*DRIVER, chdir: root, exception: true)
-    system("mise", "exec", "--", "godot", "--headless", "--path", project.to_s, "--import", exception: true)
-    %w[check_inventory.gd check_exports.rb check_bindings.rb check_animation.gd check_resources.gd check.rb check_stream.rb].each { run(project, "--script", it) }
-    [30, 60, 120].each do |fps|
-      %w[check_platformer.gd check_motion.rb].each { run(project, "--script", it, fps:) }
-    end
-    if display
-      run(project, "--script", "check_mouse.rb", display: true)
-    else
-      puts "SKIP mouse mode (requires --display and a native display)"
-    end
-  end
-end
+require_relative "../lib/command"
 
 display = false
 OptionParser.new do |parser|
@@ -26,17 +8,22 @@ OptionParser.new do |parser|
   abort parser.to_s unless ARGV.empty?
 end
 
-ruby = RbConfig.ruby
-system(ruby, "-e", 'Dir["tests/test_*.rb"].each { require_relative it }', exception: true)
-system(*DRIVER, exception: true)
-%w[rbs exports iteration reload auto_reload].each { system(ruby, "tests/check_#{it}.rb", exception: true) }
-scenes(display)
-%w[probe expanded].each do |profile|
-  system({ "SPINEL_PROFILE" => profile }, ruby, "tests/check_families.rb", exception: true)
+def integration(name, env = {})
+  Command.run(env, RbConfig.ruby, "tests/integration/test_#{name}.rb", "--verbose")
 end
+
+# Keep the fast suite independent of generated artifacts and native libraries.
+Command.run(RbConfig.ruby, "-e", 'Dir["tests/unit/test_*.rb"].each { require_relative it }')
+integration("build_cli")
+
+Command.run(RbConfig.ruby, "build.rb")
+%w[rbs exports iteration reload auto_reload].each { integration(it) }
+integration("scenes", "SPINEL_TEST_DISPLAY" => display ? "1" : "0")
+%w[probe expanded].each { |profile| integration("families", "SPINEL_PROFILE" => profile) }
+
 template = File.expand_path("~/Library/Application Support/Godot/export_templates/4.8.stable/macos.zip")
 if RUBY_PLATFORM.include?("darwin") && File.exist?(template)
-  system(ruby, "tests/check_macos_export.rb", exception: true)
+  integration("macos_export")
 else
   puts "SKIP standalone export (requires Apple Silicon and Godot 4.8 macOS template)"
 end

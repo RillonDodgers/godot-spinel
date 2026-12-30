@@ -1,29 +1,21 @@
 require "minitest/autorun"
-require_relative "../src/generate"
-require_relative "../src/bindings"
+require_relative "../../src/generate"
+require_relative "../../src/bindings"
+require_relative "../support/registry"
 
 class CompilerBindingsTest < Minitest::Test
   include Spinel
-
-  def wrapper(owner, name)
-    MethodBinding.new(owner, name, Signature.new([], "int"), false)
-  end
+  include Registry
 
   def setup
     generator = BindingGenerator.new({}, Selection.new({ "classes" => [] }, [], []))
-    generator.bindings = {
-      "Base" => ClassBinding.new(nil, false, [wrapper("Base", "read_value")], {}, {}),
-      "Child" => ClassBinding.new("Base", false, [wrapper("Child", "other")], { "value" => ["read_value", nil] }, { "ready" => 0 }),
-      "Sibling" => ClassBinding.new(nil, false, [wrapper("Sibling", "read_value")], {}, {}),
-    }
+    generator.bindings = inherited_bindings
     generator.enums = {}
-    types = TYPES.dup
-    TYPES.replace(types.slice("int"))
-    generator.generate_ruby
-    @index = generator.compiler_index
+    with_registry(TYPES, TYPES.slice("int")) do
+      generator.generate_ruby
+      @index = generator.compiler_index
+    end
     @full = (generator.ffi + generator.ruby).join("\n") + "\n"
-  ensure
-    TYPES.replace(types) if types
   end
 
   def test_inherited_property_includes_all_matching_receivers_and_ffi
@@ -46,5 +38,21 @@ class CompilerBindingsTest < Minitest::Test
 
   def test_dynamic_lookup_preserves_every_wrapper_in_order
     assert_equal @full, compiler_bindings(@index, "node.public_send(name)", "")
+  end
+
+  private
+
+  def inherited_bindings
+    {
+      "Base" => class_binding("Base", "read_value"),
+      "Child" => class_binding("Child", "other", parent: "Base",
+                               properties: { "value" => ["read_value", nil] }, signals: { "ready" => 0 }),
+      "Sibling" => class_binding("Sibling", "read_value"),
+    }
+  end
+
+  def class_binding(owner, name, parent: nil, properties: {}, signals: {})
+    method = MethodBinding.new(owner, name, Signature.new([], "int"), false)
+    ClassBinding.new(parent, false, [method], properties, signals)
   end
 end

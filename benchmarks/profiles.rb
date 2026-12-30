@@ -1,6 +1,7 @@
 require "optparse"
 require "shellwords"
-require_relative "../tools/project"
+require_relative "../lib/project"
+require_relative "../lib/editor_session"
 
 module Profiles
   extend self
@@ -45,9 +46,9 @@ module Profiles
     ticks = state / "ticks"
     log = root / "play.log"
     rows = []
-    editor = Process.detach(spawn(env, "mise", "exec", "--", "godot", "--headless", "--editor", "--path", project.to_s, out: log.to_s, err: [:child, :out]))
+    editor = EditorSession.new(project, log:, env:)
     first = previous = nil
-    begin
+    status = editor.run do
       (0..samples).each do |i|
         if i.positive?
           saved = Time.now.to_f * 1000
@@ -68,14 +69,10 @@ module Profiles
         end
         previous = scene
       end
-    ensure
-      FileUtils.touch(state / "stop")
-      Process.kill("KILL", editor.pid) unless editor.join(10)
-      editor.join
     end
     text = log.read
     requests = text.scan(/REQUEST ([\d.]+)/).flatten
-    raise text unless editor.value.success? && !text.include?("ERROR:") && requests.size == samples
+    raise text unless status.success? && !text.include?("ERROR:") && requests.size == samples
     rows.zip(requests, ticks.readlines.drop(1)).each do |row, request, line|
       row["restart"] = JSON.parse(line).first - Float(request)
     end
@@ -165,7 +162,7 @@ module Profiles
     end
 
     def measure_game
-      godot = output("mise", "which", "godot")
+      godot = Command.output("mise", "which", "godot")
       args = [godot, "--headless", "--path", @project.to_s]
       import_project(args)
       log, errors, status = Open3.capture3("/usr/bin/time", "-l", *args, "--fixed-fps", "60", "--script", "check_platformer.gd")
@@ -176,7 +173,7 @@ module Profiles
     def import_project(args)
       # Godot 4.8 can report a shutdown crash even with a successful exit.
       2.times do |attempt|
-        log, status = capture(*args, "--import", timeout: 180)
+        log, status = Command.capture(*args, "--import", timeout: 180)
         crashed = log.include?("handle_crash: Program crashed")
         return if status.success? && !crashed && !log.include?("ERROR:")
         raise log unless attempt.zero? && crashed && log.include?("editor/editor_node.cpp")
@@ -217,11 +214,11 @@ module Profiles
     abort parser.to_s unless args.empty?
     abort "Use positive samples and nonnegative script counts" if samples < 1 || extra.min < 0
     report = {
-      machine: RUBY_PLATFORM, cpu: output("sysctl", "-n", "machdep.cpu.brand_string"),
-      memory: output("sysctl", "-n", "hw.memsize"), ruby: RUBY_VERSION,
-      godot: output("mise", "exec", "--", "godot", "--version"), spinel: output("spinel", "--version"),
-      cc: output("cc", "--version"), samples: samples, mise: output("mise", "--version"),
-      godot_cpp: File.exist?("build/cpp/.git") ? output("git", "-C", "build/cpp", "rev-parse", "HEAD") : File.read("build/cpp/.revision").strip,
+      machine: RUBY_PLATFORM, cpu: Command.output("sysctl", "-n", "machdep.cpu.brand_string"),
+      memory: Command.output("sysctl", "-n", "hw.memsize"), ruby: RUBY_VERSION,
+      godot: Command.output("mise", "exec", "--", "godot", "--version"), spinel: Command.output("spinel", "--version"),
+      cc: Command.output("cc", "--version"), samples: samples, mise: Command.output("mise", "--version"),
+      godot_cpp: File.exist?("build/cpp/.git") ? Command.output("git", "-C", "build/cpp", "rev-parse", "HEAD") : File.read("build/cpp/.revision").strip,
       cache: "fresh objects per project, local API, runtime and godot-cpp sources, warm edits",
     }
     puts report, "Times in ms, pairs are median and p95"
