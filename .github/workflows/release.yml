@@ -1,0 +1,103 @@
+name: Editor addon release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x86_64
+          - os: macos-15
+            platform: macos-arm64
+          - os: windows-2025
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: >-
+            make diffutils curl tar git mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-openssl
+      - uses: jdx/mise-action@v5
+        with:
+          install: false
+          cache: false
+      - name: Install pinned build tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SPINEL_MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          mise trust
+          mise plugins install spinel https://github.com/RillonDodgers/mise-spinel.git
+          mise install ruby@4.1.0 uv@0.14.0
+          mise install
+      - name: Prepare Unix PIC runtime source
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then brew install make; fi
+          cd "$RUNNER_TEMP"
+          archive=spinel-2026.12.22.1.tar.xz
+          gh release download 2026.12.22.1 --repo matz/spinel --pattern "$archive"
+          echo "25275d5aa3a71d3e6bee31b15479a54b2de46ad42e839c0ff033ce3a70b4d8ac  $archive" | shasum -a 256 --check
+          mkdir spinel
+          tar -xJf "$archive" -C spinel --strip-components=1
+          echo "SPINEL_SRC=$RUNNER_TEMP/spinel" >> "$GITHUB_ENV"
+      - name: Build the ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run package
+      - name: Test the exact ZIP in clean projects
+        run: mise exec -- ruby tests/package.rb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: spinel-${{ matrix.platform }}
+          path: |
+            build/godot-spinel-*-${{ matrix.platform }}.zip
+            build/godot-spinel-*-${{ matrix.platform }}.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: spinel-*
+          merge-multiple: true
+      - name: Verify every asset and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          assets=()
+          for platform in linux-x86_64 macos-arm64 windows-x86_64; do
+            file="godot-spinel-${GITHUB_REF_NAME#v}-$platform.zip"
+            sha256sum --check "$file.sha256"
+            assets+=("$file" "$file.sha256")
+          done
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" --title "Godot Spinel $GITHUB_REF_NAME" \
+            --notes "Godot 4.8 stable editor addon. See [installation instructions](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/addon.md)." "${assets[@]}"
