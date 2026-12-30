@@ -699,7 +699,7 @@ public:
     }
 };
 
-// Numeric events match the dispatch cases generated in generate.py.
+// Numeric events match the dispatch cases generated in generate.rb.
 enum Event { ATTACH, DETACH, START, PROCESS, PHYSICS, SIGNAL_EVENT, DISCONNECT };
 struct Connection {
     uint64_t source;
