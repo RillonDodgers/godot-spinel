@@ -4,11 +4,11 @@ See the [README](../README.md) for setup, gameplay examples and tests. Paths bel
 
 ## Generation and build
 
-Mise and the Godot plugin call the same Python driver. The driver takes a build lock, prepares dependencies and passes the binding metadata to the script generator. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
+Mise and the Godot plugin call the same Ruby driver. The driver takes a build lock, prepares dependencies and passes the binding metadata to the script generator. The editor and watch modes use `-O0` for generated C and reuse a precompiled header on macOS. Both optimized gameplay and standalone release use `-O2`. Each optimization level has a cached game object. Release uses its own bridge and archive. Use `mise run build --timing` for native phase timings.
 
 ## Test isolation
 
-`tools/project.py` copies sources and the demo into disposable directories for tests and benchmarks. It shares the installed runtime and API dump and copies godot-cpp so regenerated headers stay local. Checks can overlay `tests/fixtures` on a copy. Normal gameplay and release builds discover the same scripts, with no test names in the generator or preset. The export check first verifies an ordinary app and then instruments a temporary copy to exercise the relocated game.
+`tools/project.rb` copies sources and the demo into disposable directories for tests and benchmarks. It shares the installed runtime and API dump and copies godot-cpp so regenerated headers stay local. Checks can overlay `tests/fixtures` on a copy. Normal gameplay and release builds discover the same scripts, with no test names in the generator or preset. The export check first verifies an ordinary app and then instruments a temporary copy to exercise the relocated game.
 
 ## Gameplay module replacement
 
@@ -20,18 +20,18 @@ The experimental `RubyLanguage.reload_gameplay()` method is for the main thread 
 
 ## Binding generation
 
-`build.py` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
+`build.rb` dumps the Godot API to `build/extension_api.json` on first build and when `mise.toml` changes. Delete the JSON to force a refresh. The build generates `build/profile.json` before invoking godot-cpp.
 
 | Source | Responsibility | Generated files under `build/` |
 | --- | --- | --- |
-| `src/selection.py`, `src/candidates.py` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
-| `src/bindings.py` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
-| `src/binding_rbs.py` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
-| `src/api_coverage.py` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
-| `src/generate.py` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
-| `src/exports.py` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
+| `src/selection.rb`, `src/candidates.rb` | Resolve receiver families, lookup names and native dependencies | `profile.json` |
+| `src/bindings.rb` | Walk inheritance, validate signatures and emit Ruby, Spinel FFI and typed C++ wrappers | `bindings.rb`, `bindings.inc`, `bindings-skipped.txt`, `wrappers.json` |
+| `src/binding_rbs.rb` | Render the public signatures and the compiler subset | `bindings.rbs`, `spinel.rbs` |
+| `src/api_coverage.rb` | Apply discovery rules across the entire API with `mise run coverage` | `coverage.txt` |
+| `src/generate.rb` | Select compiler wrappers and generate lifecycle dispatch | `compiled.rb`, `entry.rb`, `scripts.inc` |
+| `src/exports.rb` | Infer Inspector types from literal defaults and supply accessor metadata to the generator | Included in `entry.rb` and `scripts.inc` |
 
-`SPINEL_PROFILE` selects a named set of families in `src/selection.py`. The resolver expands descendant selectors in sorted order and includes intermediate node classes so inherited methods are callable. The 18 demo targets retain their original nine typed helpers. Added scene classes get path lookups on Node and SceneTree. Singleton receivers get class methods. `BASES` remains the lifecycle allowlist.
+`SPINEL_PROFILE` selects a named set of families in `src/selection.rb`. The resolver expands descendant selectors in sorted order and includes intermediate node classes so inherited methods are callable. The 18 demo targets retain their original nine typed helpers. Added scene classes get path lookups on Node and SceneTree. Singleton receivers get class methods. `BASES` remains the lifecycle allowlist.
 
 The generator reserves the selected helper names in discovery and Inspector validation. For example, expanded builds reserve `get_line_edit(path)` even on SpinBox. Native dependencies include the permanent bridge, class ancestors and owners of enums used by emitted signatures. The profile includes native-only dependencies without exposing their methods in Ruby. Coverage uses the same resolution without running the formatters or compiler.
 
@@ -41,7 +41,7 @@ Discovery and emission share the conversions in `TYPES`. Properties reuse valida
 
 Enums and flags retain their declared names through discovery. The native wrappers convert signed 64-bit values to the exact C++ enum or `BitField<T>`. A property declared as int may use a named getter when its setter agrees. Inherited getters must be enabled and visible. Rect2 and Transform2D cross as four and six scalar components respectively. Their Ruby constructors copy each Vector2.
 
-`tests/check_rbs.py` validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
+`tests/check_rbs.rb` validates the RBS and compares generated methods, inheritance, argument counts and defaults. Spinel 2026.12.22.1 rejects contradictory return types under `--strict-rbs`, including a typed lookup when the result class exists. It ignores the seed if that class is absent. Production builds pass only parameterless integer instance methods to `--rbs`. The full file also describes enums, nullable results, singleton methods, signals, setters and optional arguments.
 
 Rufo and clang-format run when the API, generator, formatter pins or style files change. Only changed outputs are rewritten. The script digest includes helpers, renames and deletions outside addons and hidden directories. Plain helpers stay out of the attachment registry.
 
@@ -55,7 +55,7 @@ The build caches bindings, native objects and a macOS precompiled header. Indepe
 
 ## Script instances and signals
 
-`src/ruby.cpp` registers the language, loads scripts and dispatches callbacks. Editor placeholders read Inspector declarations from source. Keep their declaration pattern and inherited name exclusions in sync with `src/exports.py`. Runtime instances use compiled accessors. Scene files store overrides.
+`src/ruby.cpp` registers the language, loads scripts and dispatches callbacks. Editor placeholders read Inspector declarations from source. Keep their declaration pattern and inherited name exclusions in sync with `src/exports.rb`. Runtime instances use compiled accessors. Scene files store overrides.
 
 `src/game.rb` and `src/ruby.cpp` provide handwritten Node, Label and SceneTree helpers. Ruby registries retain one script instance per attachment. `Godot.resolve_node_2d` reuses that instance for spawned scenes and signal arguments. Generated lookups on Node and SceneTree call `gs_child_id` with the receiver ID, its relative path, the child path and the expected native class. A zero ID maps to `nil`. Ruby returns a compatible registered instance or binds a fresh wrapper to the ID. Rebinding it would reset its connections. Relative lookups use the receiver’s native ID even when another script makes the call.
 
@@ -65,9 +65,9 @@ Node and Control arguments are resolved through ObjectDB. Ruby checks non-null a
 
 ## Reload during Play
 
-The editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker runs `build.py watch`. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
+The editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker runs `ruby build.rb watch`. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
 
-Editor and CLI builds share a lock. `src/build_native.py` compares paths and change times across generation and compilation. Concurrent edits invalidate Spinel’s cache and return status 75 for a retry. Watch builds refuse a stale bridge, link a fresh file and return the installed module’s SHA-256.
+Editor and CLI builds share a lock. `src/build_native.rb` compares paths and change times across generation and compilation. Concurrent edits invalidate Spinel’s cache and return status 75 for a retry. Watch builds refuse a stale bridge, link a fresh file and return the installed module’s SHA-256.
 
 The editor sends `spinel:reload` through the debugger. `RubyLanguage::_frame` pins the library with a temporary hard link and verifies the digest before unloading the scene. It keeps the PackedScene and requests scene recreation with the accepted module. Compilation failures leave the scene running. A rejected load recreates the scene with the previous module.
 
@@ -81,7 +81,7 @@ The bridge owns cached callback names from scene initialization through shutdown
 
 ## macOS export
 
-The export plugin runs `build.py release` synchronously. Release builds omit debugger capture and module replacement. Export all resources so dynamically loaded PackedScenes remain available.
+The export plugin runs `ruby build.rb release` synchronously. Release builds omit debugger capture and module replacement. Export all resources so dynamically loaded PackedScenes remain available.
 
 In Godot 4.8, the export callback returns void. Reporting an error alone leaves the export running. On build failure the plugin temporarily selects an impossible template path under `project.godot` and restores the original option in `_export_end`. The exporter tries to open the template before clearing the destination. Recheck this ordering when upgrading Godot and run `mise run test`.
 
