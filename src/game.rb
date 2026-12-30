@@ -85,7 +85,7 @@ module Godot
   end
 
   class Node
-    # Declarations are compiled to accessors and native metadata by generate.py.
+    # Declarations are compiled to accessors and native metadata by generate.rb.
     def self.export(name, default:)
     end
 
