@@ -53,13 +53,13 @@ module Project
   end
 
   def output(*command, **options)
-    text, status = Open3.capture2(*command, **options)
+    text, status = Open3.capture2(*command.map(&:to_s), **options)
     raise "#{command.first} failed: #{text}" unless status.success?
     text.strip
   end
 
   def capture(*command, timeout:, **options)
-    Open3.popen2e(*command, **options) do |input, stream, process|
+    Open3.popen2e(*command.map(&:to_s), **options) do |input, stream, process|
       input.close
       reader = Thread.new { stream.read }
       unless process.join(timeout)
