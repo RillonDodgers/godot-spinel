@@ -47,7 +47,7 @@ module IOS
         stage(team, bundle)
         compile_archive
         Spinel.run("godot", "--headless", "--path", "demo", "--import")
-        Spinel.run("godot", "--headless", "--path", "demo", "--export-release", "iOS", OUTPUT / "Pulse.xcodeproj")
+        Spinel.run("godot", "--headless", "--path", "demo", "--export-release", "iOS", (OUTPUT / "Pulse.xcodeproj").to_s)
       end
     end
   end
