@@ -2,6 +2,7 @@
 entry_symbol = "spinel_entry"
 compatibility_minimum = "4.8"
 [libraries]
+windows.x86_64 = "res://addons/godot_spinel/libspinel.dll"
 linux.x86_64 = "res://addons/godot_spinel/libspinel.so"
 macos.editor.arm64 = "res://addons/godot_spinel/libspinel.dylib"
 macos.template.arm64 = "res://addons/godot_spinel/.export/libspinel.dylib"

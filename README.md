@@ -4,6 +4,17 @@ Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ru
 
 [Build](#first-build-on-apple-silicon-or-linux-x86-64) · [Attach a script](#attach-a-script) · [Binding coverage](#binding-coverage) · [Tests](#run-the-tests) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
 
+## Run the demo on Windows x64
+
+Install mise, the [Spinel mise plugin](https://github.com/RillonDodgers/mise-spinel), MSYS2 UCRT64 GCC and G++, Git and uv. From PowerShell in the repository root, run:
+
+```powershell
+mise install
+mise run play
+```
+
+The Windows build uses the runtime bundled with Spinel and links gameplay into `libspinel.dll`. Close the game and editor before rebuilding. Run `mise run play` again after editing Ruby scripts. Live reload is unavailable on Windows.
+
 ## First build on Apple Silicon or Linux x86-64
 
 Install mise, Spinel 2026.12.22.1 and Ruby with RubyGems. Use the Ruby version pinned in `mise.toml`. SCons runs through uv, and clang-format uses uv or pipx. On macOS install Xcode Command Line Tools and GNU make (`gmake`). Linux uses GCC, G++ and GNU make. Have the matching Spinel source tree in `../spinel` or `~/Downloads/spinel-2026.12.22.1`. The Downloads copy takes priority. For another location set `SPINEL_SRC` before the first build.

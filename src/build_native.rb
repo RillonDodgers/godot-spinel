@@ -38,15 +38,16 @@ module Spinel
   end
 
   class NativeBuild
-    RUNTIME = "build/runtime/lib"
-    RUNTIME_ARCHIVE = "#{RUNTIME}/libspinel_rt_pic.a"
+    WINDOWS = Gem.win_platform?
+    RUNTIME = WINDOWS ? File.join(`mise where spinel`.strip.tr("\\", "/"), "lib") : "build/runtime/lib"
+    RUNTIME_ARCHIVE = File.join(RUNTIME, WINDOWS ? "libspinel_rt.a" : "libspinel_rt_pic.a")
     BRIDGE_FLAGS = %w[-std=c++17 -O2 -fPIC -fvisibility=hidden -Ibuild/cpp/gen/include -Ibuild/cpp/include -Ibuild/cpp/gdextension -Ibuild]
     TOOLS = ["build.rb", __FILE__]
     attr_accessor :cc, :cxx
     attr_reader :bridge
 
     def initialize(archive, target, mode)
-      @cc, @cxx = ["cc"], ["c++"]
+      @cc, @cxx = WINDOWS ? [["gcc", "-I#{RUNTIME}/win32"], ["g++"]] : [["cc"], ["c++"]]
       @archive, @target = archive, target
       @host = File.join(File.dirname(target), "libspinel" + File.extname(target))
       @editor = %w[editor watch].include?(mode)
@@ -105,15 +106,16 @@ module Spinel
 
     def native_units
       defines = @exporting ? %w[-DSPINEL_STANDALONE] : %w[-DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED]
+      defines += %w[-DSPINEL_STANDALONE -DSPINEL_STATIC_GAME] if WINDOWS
       [
-        CompileUnit.new(@collector, "src/module_gc.c", cc + %w[-O2 -ffp-contract=off -fPIC -Ibuild/runtime/lib -Ibuild/runtime/lib/regexp -Ibuild/runtime/lib/regexp/shim], "#{RUNTIME}/sp_gc.c", RUNTIME_ARCHIVE),
+        CompileUnit.new(@collector, "src/module_gc.c", cc + %W[-O2 -ffp-contract=off -fPIC -I#{RUNTIME} -I#{RUNTIME}/regexp -I#{RUNTIME}/regexp/shim], "#{RUNTIME}/sp_gc.c", RUNTIME_ARCHIVE),
         CompileUnit.new(bridge, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines, "src/scripts.h", "build/bindings.inc", "build/export_rules.inc", @archive),
         CompileUnit.new(@scripts, "src/module.cpp", cxx + %w[-std=c++17 -Ibuild -fPIC -fvisibility=hidden], "build/scripts.inc", "src/scripts.h"),
       ]
     end
 
     def compile_gameplay
-      flags = [*cc, "-fPIC", *spinel, "-Ibuild", "-Ibuild/runtime/lib", "-Ibuild/runtime/lib/regexp", "-Wno-comment", "-Wno-unused-value"]
+      flags = [*cc, "-fPIC", *spinel, "-Ibuild", "-I#{RUNTIME}", "-I#{RUNTIME}/regexp", "-Wno-comment", "-Wno-unused-value"]
       deps = ["build/cflags", RUNTIME_ARCHIVE]
       CompileUnit.new(@runtime, "src/runtime.c", [*flags, "-O2"], "build/game.h", *deps).compile
       flags << (@editor ? "-O0" : "-O2")
@@ -154,6 +156,15 @@ module Spinel
     end
 
     def link
+      if WINDOWS
+        if Spinel.stale?(@target, bridge, @archive, *game_objects) || !File.exist?(@last_mode) || File.read(@last_mode) != @mode
+          library = "build/libspinel.dll"
+          system(*cxx, "-shared", "-static", bridge, *game_objects, @archive, "-lws2_32", "-lbcrypt", "-o", library, exception: true)
+          File.rename(library, @target)
+          File.write(@last_mode, @mode)
+        end
+        return
+      end
       rebuild_host = Spinel.stale?(@host, bridge, @archive)
       if @watch
         check_revision

@@ -1,5 +1,7 @@
 #include "scripts.h"
+#ifndef SPINEL_STATIC_GAME
 #include <dlfcn.h>
+#endif
 #include <signal.h>
 #include <unistd.h>
 #include <godot_cpp/classes/os.hpp>
@@ -182,7 +184,9 @@ int ScriptInfo::arity(const StringName &method) const {
 static thread_local struct Instance *active_instance = nullptr;
 // A module owns its Spinel kernel, GC roots, dispatch code and script table.
 // Keep its handle alive for every attachment, including nested notifications.
+#ifndef SPINEL_STATIC_GAME
 static void *game_handle = nullptr;
+#endif
 static const GameAPI *game = nullptr;
 static unsigned live_instances = 0;
 static uint64_t generation = 0;
@@ -227,14 +231,15 @@ static Error load_game(const char *prepared = nullptr) {
     if (Engine::get_singleton()->is_editor_hint() || os->get_thread_caller_id() != os->get_main_thread_id())
         return ERR_UNAVAILABLE;
     if (switching || live_instances || active_instance) return ERR_BUSY;
+#ifndef _WIN32
     // Spinel constructors and stack guard initialization can install fault
     // handlers. Never leave a process-wide pointer into an unloadable module.
     struct sigaction segv, bus;
     if (sigaction(SIGSEGV, nullptr, &segv) || sigaction(SIGBUS, nullptr, &bus)) return ERR_UNAVAILABLE;
+#endif
     switching = true;
 #ifdef SPINEL_STATIC_GAME
-    // The iOS executable owns both the bridge and the game for its entire lifetime.
-    void *candidate = nullptr;
+    // The bridge and gameplay share one binary on Windows and iOS.
     const GameAPI *next = spinel_game();
 #else
     dlerror();
@@ -250,14 +255,22 @@ static Error load_game(const char *prepared = nullptr) {
 #endif
     bool valid = next && next != game && next->abi == GAME_ABI && next->current_id == gs_current_id &&
                  next->initialize && next->dispatch && next->scripts && next->initialize();
+#ifndef _WIN32
     sigaction(SIGSEGV, &segv, nullptr);
     sigaction(SIGBUS, &bus, nullptr);
+#endif
     Error result = OK;
     if (valid) {
+#ifndef SPINEL_STATIC_GAME
         void *previous = game_handle;
         game_handle = candidate;
+#endif
         game = next;
         ++generation;
+#ifdef SPINEL_STATIC_GAME
+    } else {
+        result = ERR_INVALID_DATA;
+#else
         if (previous) dlclose(previous);
     } else if (candidate || next) {
         if (candidate) dlclose(candidate);
@@ -265,6 +278,7 @@ static Error load_game(const char *prepared = nullptr) {
     } else {
         if (const char *error = dlerror()) WARN_PRINT(String::utf8(error));
         result = ERR_CANT_OPEN;
+#endif
     }
     switching = false;
     return result;
@@ -1022,11 +1036,13 @@ static void stop(ModuleInitializationLevel level) {
     memdelete(language);
     language = nullptr;
     callbacks_by_name.reset();
+#ifndef SPINEL_STATIC_GAME
     if (game_handle && !live_instances) {
         game = nullptr;
         dlclose(game_handle);
         game_handle = nullptr;
     }
+#endif
 }
 
 extern "C" GDExtensionBool GDE_EXPORT spinel_entry(GDExtensionInterfaceGetProcAddress get,

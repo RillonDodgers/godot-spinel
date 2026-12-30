@@ -38,6 +38,7 @@ module Spinel
 
   def build_cpp(host, arch, release, *options)
     fetch_cpp
+    options << "use_mingw=yes" if host == "windows"
     target = release ? "template_release" : "template_debug"
     archive = "#{CPP}/bin/libgodot-cpp.#{host}.#{target}.#{arch}.a"
     # Debug and release share generated headers.
@@ -73,7 +74,7 @@ module Spinel
                       ruby.o ruby-release.o scripts.o runtime.o module_gc.o game-editor.o game-optimized.o
                       linked-mode export-linked-mode].map { "build/#{it}" })
     ["build", ADDON, "#{ADDON}/.export"].each do |path|
-      FileUtils.rm_f(Dir["#{path}/{libspinel,libgame}.{so,dylib}"])
+      FileUtils.rm_f(Dir["#{path}/{libspinel,libgame}.{so,dylib,dll}"])
     end
   end
 
@@ -94,6 +95,9 @@ module Spinel
     release = mode == "release"
     if RUBY_PLATFORM.include?("darwin") && arch == "arm64"
       host, library = "macos", "libgame.dylib"
+    elsif Gem.win_platform? && arch == "x64" && !release
+      abort "Windows gameplay is linked into the bridge. Restart the demo to rebuild." if mode == "watch"
+      host, arch, library = "windows", "x86_64", "libspinel.dll"
     elsif RUBY_PLATFORM.include?("linux") && arch == "x86_64" && !release
       host, library = "linux", "libgame.so"
     else
@@ -105,7 +109,7 @@ module Spinel
     started = clock
     archive = build_cpp(host, arch, release)
     elapsed("godot-cpp", started)
-    build_runtime(host)
+    build_runtime(host) unless host == "windows"
     extensions = "demo/.godot/extension_list.cfg"
     unless File.exist?(extensions)
       FileUtils.mkdir_p(File.dirname(extensions))
