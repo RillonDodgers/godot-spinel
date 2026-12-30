@@ -74,7 +74,7 @@ module Spinel
     FileUtils.rm_f(BINDING_OUTPUTS)
     FileUtils.rm_f(%w[extension_api.json coverage.txt scripts.inc export_rules.inc
                       entry.rb compiled.rb scripts.sha256 ruby-sources.sha256 flags cflags game.h game.c game.pch spinel/game.c spinel/game.h
-                      ruby.o ruby-release.o scripts.o runtime.o module_gc.o game-editor.o game-optimized.o
+                      ruby.o ruby-release.o ruby-package.o scripts.o runtime.o module_gc.o game-editor.o game-optimized.o
                       linked-mode export-linked-mode].map { "build/#{it}" })
     ["build", ADDON, "#{ADDON}/.export"].each do |path|
       FileUtils.rm_f(Dir["#{path}/{libspinel,libgame}.{so,dylib,dll}"])
@@ -83,11 +83,7 @@ module Spinel
 
   def build(mode)
     return clean if mode == "clean"
-    if mode == "package"
-      abort "Package the demo binding profile only" unless profile == "demo"
-      abort "Package on Windows or Linux x86_64" if RUBY_PLATFORM.include?("darwin")
-    end
-    profile
+    abort "Package the demo binding profile only" if profile != "demo" && mode == "package"
     if !File.size?(API) || File.mtime("mise.toml") > File.mtime(API)
       run("mise", "exec", "--", "godot", "--headless", "--dump-extension-api", chdir: "build")
     end
@@ -98,18 +94,11 @@ module Spinel
       puts summary, "Full report in build/coverage.txt"
       return
     end
-    arch = RbConfig::CONFIG["host_cpu"]
+    platform = Platform.current
+    host, arch = platform.host, platform.arch
     release = mode == "release"
-    if RUBY_PLATFORM.include?("darwin") && arch == "arm64"
-      host, library = "macos", "libgame.dylib"
-    elsif Gem.win_platform? && arch == "x64" && !release
-      abort "Windows live reload is unavailable. Press Play to rebuild." if mode == "watch"
-      host, arch, library = "windows", "x86_64", "libgame.dll"
-    elsif RUBY_PLATFORM.include?("linux") && arch == "x86_64" && !release
-      host, library = "linux", "libgame.so"
-    else
-      abort "Unsupported host for #{mode}: #{RUBY_PLATFORM}"
-    end
+    abort "Standalone exports require Apple Silicon" if release && host != "macos"
+    abort "Windows live reload is unavailable. Press Play to rebuild." if mode == "watch" && host == "windows"
     started = clock
     binding_metadata
     elapsed("Bindings", started)
@@ -122,20 +111,20 @@ module Spinel
       FileUtils.mkdir_p(File.dirname(extensions))
       File.write(extensions, "res://addons/godot_spinel/spinel.gdextension\n")
     end
-    if host == "macos"
+    if host == "macos" && mode != "package"
       directory = release ? "#{ADDON}/.export" : ADDON
       FileUtils.mkdir_p(directory)
       build_bridge(archive, host, "#{directory}/libspinel.dylib", mode)
-      Dir.chdir("build") { apple_game("../#{directory}/#{library}", mode).main }
+      Dir.chdir("build") { apple_game("../#{directory}/libgame.dylib", mode).main }
     else
-      directory = "#{ADDON}/bin/#{host}-#{arch}"
-      FileUtils.mkdir_p(directory)
-      build_bridge(archive, host, "#{directory}/libspinel#{File.extname(library)}", mode)
+      bridge = "#{ADDON}/#{platform.bridge}"
+      FileUtils.mkdir_p(File.dirname(bridge))
+      build_bridge(archive, host, bridge, mode)
       sdk = "#{ADDON}/sdk"
       install_sdk(host, sdk)
       if mode == "package"
         require_relative "tools/package"
-        return package(host)
+        return package(platform)
       end
       args = [RbConfig.ruby, "#{sdk}/build.rb", File.expand_path("demo"), mode]
       args << "--timing" if timing

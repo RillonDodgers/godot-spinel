@@ -24,7 +24,7 @@ class ExportWarning extends EditorExportPlugin:
 
 	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:
 		get_export_platform().add_message(EditorExportPlatform.EXPORT_MESSAGE_WARNING, "Spinel Build",
-			"Spinel supports editor Play only. Windows and Linux exports are unsupported.")
+			"Spinel supports editor Play only. Packaged exports are unsupported.")
 
 var exporter: EditorExportPlugin = ExportWarning.new()
 var debugger_plugin := GameplayDebugger.new()

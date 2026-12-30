@@ -3,6 +3,24 @@ require "pathname"
 require_relative "generate"
 
 module Spinel
+  Platform = Data.define(:host, :arch, :suffix) do
+    def self.current
+      arch = RbConfig::CONFIG["host_cpu"]
+      return new("macos", "arm64", "dylib") if RUBY_PLATFORM.include?("darwin") && arch == "arm64"
+      return new("windows", "x86_64", "dll") if Gem.win_platform? && arch == "x64"
+      return new("linux", arch, "so") if RUBY_PLATFORM.include?("linux") && arch == "x86_64"
+      abort "Unsupported host: #{RUBY_PLATFORM}"
+    end
+
+    def name
+      "#{host}-#{arch}"
+    end
+
+    def bridge
+      "bin/#{name}/libspinel.#{suffix}"
+    end
+  end
+
   def clock
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
@@ -164,7 +182,7 @@ module Spinel
 
       started = Spinel.clock
       library = link_game(@host)
-      warm_library(library) if @watch && @mac
+      warm_library(library) if @watch && @mac && File.dirname(@target) == File.dirname(@host)
       check_revision
       install_game(library, retired)
       File.write(@last_mode, @mode)

@@ -228,7 +228,9 @@ static void *open_game(const String &path) {
     return handle;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && defined(SPINEL_PACKAGED)
+static constexpr const char *game_path = "res://.godot/spinel/libgame.dylib";
+#elif defined(__APPLE__)
 static constexpr const char *game_path = "res://addons/godot_spinel/libgame.dylib";
 #else
 static constexpr const char *game_path = "res://.godot/spinel/libgame.so";

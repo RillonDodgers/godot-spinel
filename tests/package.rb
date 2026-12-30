@@ -6,10 +6,9 @@ class PackageCheck
   include Checks
 
   WINDOWS = Gem.win_platform?
-  PLATFORM = WINDOWS ? "windows-x86_64" : "linux-x86_64"
-  SUFFIX = WINDOWS ? "dll" : "so"
+  PLATFORM = Spinel::Platform.current
   ADDON = "addons/godot_spinel"
-  ZIP = Pathname("build/godot-spinel-#{Spinel::VERSION}-#{PLATFORM}.zip").expand_path
+  ZIP = Pathname("build/godot-spinel-#{Spinel::VERSION}-#{PLATFORM.name}.zip").expand_path
 
   def initialize(root)
     @root = root
@@ -33,7 +32,7 @@ class PackageCheck
     addon = project / ADDON
     assert((addon / "sdk/.gdignore").file?)
     assert(addon.glob("**/{libgame.*,*.tscn,extension_api.json,*.o}").all? { it.basename.to_s == "module_gc.o" })
-    assert((addon / "spinel.gdextension").read.scan(/^\w+\.editor\.x86_64/).size == 1)
+    assert((addon / "spinel.gdextension").read.scan(/^\w+\.editor\.#{PLATFORM.arch}/).size == 1)
     addon
   end
 
@@ -98,10 +97,10 @@ class PackageCheck
     assert(File.read("#{ZIP}.sha256").split.first == Digest::SHA256.file(ZIP).hexdigest)
     project = @root / "First café"
     addon = extract(project)
-    host = addon / "bin/#{PLATFORM}/libspinel.#{SUFFIX}"
+    host = addon / PLATFORM.bridge
     original = Digest::SHA256.file(host).hexdigest
     cache = project / ".godot/spinel"
-    game = cache / "libgame.#{SUFFIX}"
+    game = cache / "libgame.#{PLATFORM.suffix}"
     project_config(project, "editor")
     godot(project, "--editor", "--", "--first", expect: "Attach Script has Ruby:")
     assert(!game.exist?)
@@ -145,12 +144,12 @@ class PackageCheck
     (project / "export_presets.cfg").write(<<~CFG)
       [preset.0]
       name="Preview"
-      platform="#{WINDOWS ? "Windows Desktop" : "Linux"}"
+      platform="#{{"windows" => "Windows Desktop", "macos" => "macOS", "linux" => "Linux"}.fetch(PLATFORM.host)}"
       export_filter="all_resources"
       include_filter=""
       exclude_filter=""
       [preset.0.options]
-      binary_format/architecture="x86_64"
+      binary_format/architecture="#{PLATFORM.arch}"
     CFG
     godot(project, "--export-pack", "Preview", @root / "test.pck", expect: "exports are unsupported")
   end

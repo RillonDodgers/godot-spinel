@@ -13,8 +13,8 @@ module Spinel
     windows = Gem.win_platform?
     abort "Windows live reload is unavailable. Press Play to rebuild." if windows && mode == "watch"
     manifest = JSON.load_file("#{sdk}/manifest.json")
-    platform = windows ? "windows-x86_64" : "linux-x86_64"
-    abort "Install the #{platform} addon." unless manifest.fetch("platform") == platform
+    platform = Platform.current
+    abort "Install the #{platform.name} addon." unless manifest.fetch("platform") == platform.name
     abort "Expected Ruby #{manifest.fetch("ruby")}, got #{RUBY_VERSION}" unless RUBY_VERSION == manifest.fetch("ruby")
     version = manifest.fetch("spinel")
     compiler = command("spinel", "--version")
@@ -25,7 +25,8 @@ module Spinel
     required.each do |name|
       abort "Missing #{runtime}/#{name}. Reinstall spinel@#{version}." unless File.file?("#{runtime}/#{name}")
     end
-    versions = %w[gcc g++].map { command(it, "-dumpfullversion") }
+    tools = platform.host == "macos" ? %w[cc c++] : %w[gcc g++]
+    versions = tools.map { command(it, "--version").lines.first }
     key = Digest::SHA256.hexdigest(JSON.generate([manifest, versions, runtime, compiler]))
     FileUtils.mkdir_p(cache)
     Dir.chdir(cache) do
@@ -40,9 +41,9 @@ module Spinel
         project = Pathname(project).relative_path_from(Pathname.pwd).to_s
         native = "#{sdk}/native"
         archive = windows ? "#{runtime}/libspinel_rt.a" : "#{native}/libspinel_rt_pic.a"
-        host = windows ? "#{native}/libspinel.dll.a" : "#{sdk}/../bin/linux-x86_64/libspinel.so"
+        host = windows ? "#{native}/libspinel.dll.a" : "#{sdk}/../#{platform.bridge}"
         NativeBuild.new(project:, bindings: "#{sdk}/bindings", support: "#{sdk}/ruby", native:,
-                        runtime:, archive:, host:, target: windows ? "libgame.dll" : "libgame.so", mode:).main
+                        runtime:, archive:, host:, target: "libgame.#{platform.suffix}", mode:).main
       end
     end
   end

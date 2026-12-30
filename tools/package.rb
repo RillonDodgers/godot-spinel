@@ -1,8 +1,7 @@
 module Spinel
-  def package(host)
-    platform = "#{host}-x86_64"
-    library = "bin/#{platform}/libspinel." + (host == "windows" ? "dll" : "so")
-    output = File.expand_path("build/godot-spinel-#{VERSION}-#{platform}.zip")
+  def package(platform)
+    host, library = platform.host, platform.bridge
+    output = File.expand_path("build/godot-spinel-#{VERSION}-#{platform.name}.zip")
     Dir.mktmpdir("package-", "build") do |stage|
       addon = "#{stage}/addons/godot_spinel"
       files = ["plugin.gd", "plugin.gd.uid", "spinel.gdextension.uid", library,
@@ -34,7 +33,7 @@ module Spinel
         compatibility_minimum = "4.8"
         compatibility_maximum = "4.8"
         [libraries]
-        #{host}.editor.x86_64 = "res://addons/godot_spinel/#{library}"
+        #{host}.editor.#{platform.arch} = "res://addons/godot_spinel/#{library}"
       CFG
       zip = File.expand_path("addon.zip", stage)
       if host == "windows"

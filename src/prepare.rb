@@ -33,9 +33,13 @@ module Spinel
   BRIDGE_FLAGS = %w[-std=c++17 -O2 -fPIC -fvisibility=hidden -Ibuild/cpp/gen/include -Ibuild/cpp/include -Ibuild/cpp/gdextension -Ibuild]
   PIC = "build/runtime/lib/libspinel_rt_pic.a"
 
-  def compile_bridge(archive, release, cxx)
+  def compile_bridge(archive, release, cxx, packaged_mac: false)
     object = release ? "build/ruby-release.o" : "build/ruby.o"
     defines = release ? %w[-DSPINEL_STANDALONE] : %w[-DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED]
+    if packaged_mac
+      object = "build/ruby-package.o"
+      defines << "-DSPINEL_PACKAGED"
+    end
     defines << "-DSPINEL_STANDALONE" if Gem.win_platform?
     CompileUnit.new(object, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines,
                     "src/scripts.h", "build/fingerprint.h", "build/bindings.inc", "build/export_rules.inc", archive, __FILE__).compile
@@ -44,7 +48,8 @@ module Spinel
 
   def build_bridge(archive, host, target, mode)
     cxx = host == "macos" ? "c++" : "g++"
-    object = compile_bridge(archive, mode == "release", [cxx])
+    packaged_mac = host == "macos" && mode == "package"
+    object = compile_bridge(archive, mode == "release", [cxx], packaged_mac:)
     name = File.basename(target)
     import = "build/libspinel.dll.a"
     return unless stale?(target, object, archive) || (host == "windows" && !File.exist?(import))
@@ -52,7 +57,11 @@ module Spinel
     flags = case host
             when "windows" then %W[-shared -static -Wl,--out-implib,#{import}.tmp]
             when "linux" then %W[-shared -Wl,-z,defs -Wl,-soname,#{name} -ldl]
-            when "macos" then ["-dynamiclib", "-install_name", "@loader_path/" + name]
+            when "macos"
+              # Standalone and development dylibs are siblings. Packaged gameplay
+              # loads its dependency relative to the .godot/spinel cache instead.
+              path = packaged_mac ? "../../addons/godot_spinel/#{Platform.current.bridge}" : name
+              ["-dynamiclib", "-install_name", "@loader_path/#{path}"]
             end
     run(cxx, object, archive, *flags, "-o", "build/#{name}")
     File.rename("build/#{name}", target)
@@ -78,19 +87,19 @@ module Spinel
 
   def manifest(host)
     {
-      version: VERSION, platform: "#{host}-x86_64", godot: "4.8-stable",
+      version: VERSION, platform: Platform.current.name, godot: "4.8-stable",
       ruby: "4.1.0", spinel: "2026.12.22.1", profile: profile,
       game_abi: Integer(File.read("src/scripts.h")[/GAME_ABI = (\d+)/, 1]),
       fingerprint: File.read("build/fingerprint.h")[/[a-f0-9]{64}/],
-      gcc: Open3.capture2("gcc", "-dumpfullversion").first.strip,
+      compiler: Open3.capture2(host == "macos" ? "cc" : "gcc", "--version").first.lines.first.strip,
       sdk: Digest::SHA256.hexdigest(sdk_files(host).values.map { Digest::SHA256.file(it).hexdigest }.join),
     }
   end
 
   def install_sdk(host, sdk)
-    if host == "linux"
+    unless host == "windows"
       # Upstream make install omits sp_gc.c and the PIC archive.
-      flags = %w[gcc -O2 -ffp-contract=off -fPIC -Ibuild/runtime/lib -Ibuild/runtime/lib/regexp -Ibuild/runtime/lib/regexp/shim]
+      flags = %w[cc -O2 -ffp-contract=off -fPIC -Ibuild/runtime/lib -Ibuild/runtime/lib/regexp -Ibuild/runtime/lib/regexp/shim]
       CompileUnit.new("build/module_gc.o", "src/module_gc.c", flags, "build/runtime/lib/sp_gc.c", PIC).compile
     end
     FileUtils.mkdir_p(sdk)

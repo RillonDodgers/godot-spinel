@@ -1,10 +1,10 @@
 # Spinel Build preview
 
-Use **Godot 4.8 stable** and the ZIP matching your Windows or Linux x86_64 editor. This preview supports Play (F5). Windows and Linux exports are unsupported.
+Use **Godot 4.8 stable** and the ZIP matching your Windows x86_64, Linux x86_64 or macOS arm64 editor. This preview supports Play (F5). Packaged exports are unsupported.
 
 ## Install
 
-1. Install [mise](https://mise.jdx.dev/) and the [Spinel plugin prerequisites](https://github.com/RillonDodgers/mise-spinel#readme), including a recent authenticated GitHub CLI. Windows needs MSYS2 UCRT64 with GCC and G++. Linux needs GCC, G++, GNU make and development headers. The Linux bridge requires glibc 2.34 and libstdc++ with GLIBCXX_3.4.29 or newer.
+1. Install [mise](https://mise.jdx.dev/) and the [Spinel plugin prerequisites](https://github.com/RillonDodgers/mise-spinel#readme), including a recent authenticated GitHub CLI. Windows needs MSYS2 UCRT64 with GCC and G++. Apple Silicon needs Xcode Command Line Tools. Linux needs GCC, G++, GNU make and development headers. The Linux bridge requires glibc 2.34 and libstdc++ with GLIBCXX_3.4.29 or newer.
 2. Run these commands before opening Godot.
 
    ```sh
@@ -30,8 +30,8 @@ class Player < Godot::Node2D
 end
 ```
 
-Press F5, change the speed and press F5 again. An Inspector override takes precedence over the default. Windows rebuilds on Play. Linux can also restart the running scene on save with the debugger attached. A failed build leaves the previous gameplay library intact. See **Spinel Build** for diagnostics.
+Press F5, change the speed and press F5 again. An Inspector override takes precedence over the default. Windows rebuilds on Play. Linux and macOS can also restart the running scene on save with the debugger attached. A failed build leaves the previous gameplay library intact. See **Spinel Build** for diagnostics.
 
 See [bindings.rbs](sdk/bindings/bindings.rbs) for methods and the `reserved` keys in [binding-names.json](sdk/bindings/binding-names.json) for script bases. Use literal `require_relative` paths for helpers. Keep scripts outside `addons/` and hidden directories.
 
-To upgrade, close the editor and replace the addon folder. The next Play rebuilds as needed. You can delete `.godot/spinel/` with the editor and game closed. Keep this cache out of source control. The SDK uses the installed compiler and headers. The Linux ZIP also supplies a matching position-independent runtime and collector object.
+To upgrade, close the editor and replace the addon folder. The next Play rebuilds as needed. You can delete `.godot/spinel/` with the editor and game closed. Keep this cache out of source control. The SDK uses the installed compiler and headers. Each Unix ZIP also supplies a matching position-independent runtime and collector object.

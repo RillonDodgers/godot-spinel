@@ -1,6 +1,6 @@
 # Third-party notices
 
-The bridge includes godot-cpp (revision 7d69bf214ce5f4bd2a75ce9047f606bdd536e679) and uses Godot's GDExtension interface. The Linux SDK includes Spinel 2026.12.22.1 runtime code, including mruby regexp code. Windows builds use the locally installed Spinel runtime. The Windows bridge statically links GCC runtime libraries including libgcc and libstdc++ under GPLv3 with the GCC Runtime Library Exception 3.1. The Windows distribution appends the corresponding notices and MinGW-w64 runtime terms.
+The bridge includes godot-cpp (revision 7d69bf214ce5f4bd2a75ce9047f606bdd536e679) and uses Godot's GDExtension interface. The Linux and macOS SDKs include Spinel 2026.12.22.1 runtime code, including mruby regexp code. Windows builds use the locally installed Spinel runtime. The Windows bridge statically links GCC runtime libraries including libgcc and libstdc++ under GPLv3 with the GCC Runtime Library Exception 3.1. The Windows distribution appends the corresponding notices and MinGW-w64 runtime terms.
 
 ## Godot and godot-cpp
 
