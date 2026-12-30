@@ -5,8 +5,8 @@ class CheckStream < Godot::SceneTree
       quit(1)
       return
     end
-    @world = get_node_2d("World")
-    @player = get_node_2d("World/Player")
+    @world = get_node("World")
+    @player = get_node("World/Player")
     @score = get_node("World/HUD/Score")
     @tick = 0
     @round = 0
@@ -21,10 +21,10 @@ class CheckStream < Godot::SceneTree
     when 4
       GC.start
       if @round < 100
-        coin = get_node_2d("World/Section#{@index}/Coin0")
+        coin = get_node("World/Section#{@index}/Coin0")
         @player.position = coin.global_position
       else
-        unless get_node("World/Section5/Coin0").class_name == ""
+        unless get_node_or_null("World/Section5/Coin0").nil?
           puts "FAIL: collected coin returned"
           quit(1)
           return

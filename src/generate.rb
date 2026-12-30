@@ -3,27 +3,14 @@ require "fileutils"
 require "json"
 require "open3"
 require_relative "exports"
+require_relative "runtime_source"
 
 module Spinel
-  def compiler_bindings(index, source, support)
+  def compiler_bindings(index, source, support, scripts = [])
     # Include all matching receivers. False positives only cost compilation time.
     names = source.scan(/[a-zA-Z_][a-zA-Z_0-9]*/).to_set
-    dynamic = %w[send __send__ public_send method methods respond_to eval require].any? { names.include?(it) }
     names.merge(support.scan(/\w+/))
-    dependencies = Hash.new { |hash, key| hash[key] = Set.new }
-    index.fetch("properties").each { |key, getter, setter| dependencies[key].merge([getter, setter].compact) }
-    pending = names.to_a
-    until pending.empty?
-      dependencies.fetch(pending.pop, []).each { |name| pending << name if names.add?(name) }
-    end
-    ffi = index.fetch("ffi").dup
-    ruby = []
-    index.fetch("chunks").each do |name, symbol, declaration, body|
-      next unless dynamic || name.empty? || names.include?(name) || names.include?(symbol)
-      ruby << body
-      ffi << declaration unless declaration.empty?
-    end
-    (ffi + ruby).join("\n") + "\n"
+    runtime_source(index, names, scripts)
   end
 
   def update(path, text)
@@ -37,7 +24,8 @@ module Spinel
   class ScriptGenerator
     def initialize(project, bindings, support)
       @project, @bindings, @support = project, bindings, support
-      @reserved = JSON.load_file("#{bindings}/binding-names.json").fetch("reserved")
+      metadata = JSON.load_file("#{bindings}/binding-names.json")
+      @reserved = metadata.fetch("reserved")
       @scripts = []
     end
 
@@ -47,7 +35,8 @@ module Spinel
       files.each { |file, source| sources << file << "\0" << source << "\0" }
       digest = sources.hexdigest + "\n"
       stamp = "scripts.sha256"
-      inputs = ["#{@bindings}/binding-names.json", "#{@support}/game.rb", "#{@support}/exports.rb", __FILE__]
+      inputs = ["#{@support}/runtime_source.rb", "#{@bindings}/binding-names.json", "#{@support}/game.rb", "#{@support}/exports.rb", __FILE__]
+      inputs << "#{@support}/variants.rb"
       outputs = %w[ruby-sources.sha256 entry.rb scripts.inc compiled.rb]
       return if File.exist?(stamp) && File.read(stamp) == digest &&
                 outputs.all? { File.exist?(it) } && inputs.all? { File.mtime(it) < File.mtime(stamp) }
@@ -62,7 +51,7 @@ module Spinel
       Spinel.update("scripts.inc", table.join("\n"))
       support = File.read("#{@support}/game.rb") + "\n" + File.read("entry.rb")
       index = JSON.load_file("#{@bindings}/wrappers.json")
-      Spinel.update("compiled.rb", Spinel.compiler_bindings(index, files.values.join("\n"), support))
+      Spinel.update("compiled.rb", Spinel.compiler_bindings(index, files.values.join("\n"), support, @scripts))
       Spinel.update("ruby-sources.sha256", digest)
       File.write(stamp, digest)
     end
@@ -77,6 +66,7 @@ module Spinel
       abort "#{file}: expected one Godot subclass from #{@reserved.keys}" unless classes.size == 1 && @reserved.key?(base)
       abort "#{file}: duplicate class #{name}" if @scripts.any? { it.name == name }
       methods = source.scan(/^\s*def\s+(_\w+)\b/).flatten.to_set
+      methods.add("initialize") if source.match?(/^\s*def\s+initialize\b/)
       exports = Spinel.parse_exports(source, file, @reserved.fetch(base))
       abort "#{file}: exports require an attached node" if exports.any? && base == "SceneTree"
       Script.new(path, name, base, methods, exports)
@@ -84,17 +74,19 @@ module Spinel
 
     def write_entry
       lines = ['require_relative "./compiled"', %Q[require_relative "#{@support}/game"]]
+      lines << %Q[require_relative "#{@support}/variants"]
       @scripts.each { lines << %Q[require_relative "#{@project}/#{it.path.delete_suffix(".rb")}"] }
       @scripts.each_with_index do |script, index|
+        unless script.methods.include?("initialize")
+          lines.push("class #{script.name}", "def initialize", "end", "end")
+        end
         next if script.exports.empty?
         lines << "class #{script.name}"
         script.exports.each_with_index { |prop, slot| lines.concat(prop.accessors(index, slot)) }
         lines << "end"
       end
-      # Each attachment owns one entry in a GC-rooted global hash.
-      @scripts.each_index { lines << "$instances_#{it} = {}" }
       lines.concat([
-        "$node_scripts = {}",
+        "$node_scripts = Godot::Registry.new",
         "module Game",
         "  #: (Integer, Integer, Integer, Float, Integer, Integer) -> Integer",
         "  def self.dispatch(index, id, event, delta, token, argument)",
@@ -102,8 +94,7 @@ module Spinel
       ])
       lines << "    when -1 then nil" if @scripts.empty?
       @scripts.each_with_index { |script, index| lines.concat(script.dispatch(index)) }
-      counts = @scripts.each_index.map { "$instances_#{it}.length" }
-      lines.push("    end", "    0", "  end", "  def self.instance_count", "    " + (counts.empty? ? "0" : counts.join(" + ")), "  end", "end")
+      lines.push("    end", "    0", "  end", "  def self.instance_count", "    Godot.binding_count(0)", "  end", "end")
       Spinel.update("entry.rb", lines.join("\n") + "\n")
     end
   end
@@ -114,18 +105,16 @@ module Spinel
     end
 
     def dispatch(index)
-      slot = "$instances_#{index}[id]"
-      bind = ".__bind(Godot.gs_current_id)" unless base == "SceneTree"
-      lines = ["    when #{index}", "      case event", "      when 0 then #{slot} = #{name}.new#{bind}"]
-      lines << "        $node_scripts[Godot.gs_current_id] = #{slot}" if bind
-      lines << "      when 1 then $instances_#{index}.delete(id)"
-      if bind
-        lines.push("        $node_scripts.delete(Godot.gs_current_id)", "      when 5 then #{slot}.__emit(token, argument)", "      when 6 then #{slot}.__disconnect(token)")
-      end
-      lines << "      when 2 then #{slot}.#{start}" if methods.include?(start)
-      lines << "      when 3 then #{slot}._process(delta)" if methods.include?("_process")
-      lines << "      when 4 then #{slot}._physics_process(delta)" if methods.include?("_physics_process")
-      lines << "      end"
+      slot = "instance_#{index}"
+      lines = ["    when #{index}", "      native = Godot.gs_current_id", "      if event == 0",
+               "        Godot.binding_register(native, Godot.binding_get(native, #{name}.new.__bind(native)), #{base == "SceneTree" ? 1 : 2})",
+               "      elsif event == 1", "        Godot.binding_detach(native)", "      else",
+               "        #{slot} = Godot.binding_get(native)", "        if #{slot}.is_a?(#{name})", "          case event"]
+      lines << "          when 2 then #{slot}.#{start}" if methods.include?(start)
+      lines << "          when 3 then #{slot}._process(delta)" if methods.include?("_process")
+      lines << "          when 4 then #{slot}._physics_process(delta)" if methods.include?("_physics_process")
+      lines << "          when 5 then #{slot}.__emit(token, argument)" << "          when 6 then #{slot}.__disconnect(token)"
+      lines << "          when -1 then nil" << "          end" << "        end" << "      end"
     end
 
     def metadata

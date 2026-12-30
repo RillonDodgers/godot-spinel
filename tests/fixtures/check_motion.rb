@@ -8,7 +8,7 @@ class CheckMotion < Godot::SceneTree
       quit(1)
       return
     end
-    @player = get_node_2d("Player")
+    @player = get_node("Player")
     @player.position = Godot::Vector2.new(10.0, 25.0)
     snapshot = @player.position
     snapshot.x = 0.0

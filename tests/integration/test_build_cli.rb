@@ -12,10 +12,10 @@ class BuildCLITest < IntegrationTest
     refute_path_exists root / "build"
   end
 
-  def test_package_rejects_non_demo_profiles_before_preparing_dependencies
+  def test_package_rejects_old_profiles_before_preparing_dependencies
     log, status = Command.capture(*DRIVER, "package", env: { "SPINEL_PROFILE" => "expanded" }, chdir: root, timeout: 5)
     refute status.success?
-    assert_includes log, "Package the demo binding profile only"
+    assert_includes log, "Unknown SPINEL_PROFILE"
     refute_path_exists root / "build/extension_api.json"
   end
 

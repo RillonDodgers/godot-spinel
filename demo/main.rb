@@ -2,10 +2,10 @@ class Main < Godot::Control
   def initialize
     @frames = 0
     @elapsed = 0.0
-    @label = get_node("Label")
   end
 
   def _ready
+    @label = get_node("Label")
     @label.text = "Hello from Ruby!"
   end
 

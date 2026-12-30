@@ -1,9 +1,9 @@
 class ResourceProbe < Godot::CharacterBody2D
   def _ready
-    @sprite = get_sprite_2d("Sprite")
+    @sprite = get_node("Sprite")
     @texture = @sprite.texture
     @sprite.texture = nil
-    @status = get_label("Status")
+    @status = get_node("Status")
     @status.set_shortcut_context(self)
     return unless @status.get_shortcut_context.equal?(self)
     @status.set_shortcut_context(nil)

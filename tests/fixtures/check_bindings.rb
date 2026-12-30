@@ -4,13 +4,13 @@ class CheckBindings < Godot::SceneTree
       quit(1)
       return
     end
-    player = get_node_2d("Player")
+    player = get_node("Player")
     # The same native ID must resolve to the same attachment across callbacks.
     other = player.spawn_scene("res://player.tscn", "Other", 5.0, 0.0)
-    arrow = other.get_node_2d("Arrow")
+    arrow = other.get_node("Arrow")
     GC.start
-    unless other.is_a?(Player) && other.equal?(get_node_2d("Player/Other")) &&
-           other.equal?(player.get_node_2d("Other")) && !other.equal?(player) &&
+    unless other.is_a?(Player) && other.equal?(get_node("Player/Other")) &&
+           other.equal?(player.get_node("Other")) && !other.equal?(player) &&
            other.script_path == "res://player.rb" && other.get_node("Arrow").class_name == "Polygon2D"
       puts "FAIL: spawned script identity or relative lookup"
       quit(1)
@@ -22,10 +22,10 @@ class CheckBindings < Godot::SceneTree
       return
     end
     other.set_script("")
-    plain = player.get_node_2d("Other")
+    plain = player.get_node("Other")
     plain.position = Godot::Vector2.new(7.0, 0.0)
     plain.set_script("res://player.rb")
-    replacement = player.get_node_2d("Other")
+    replacement = player.get_node("Other")
     if plain.is_a?(Player) || !replacement.is_a?(Player) || replacement.equal?(other) || replacement.position.x != 7.0
       puts "FAIL: detach and reattach resolution"
       quit(1)
@@ -71,11 +71,11 @@ class CheckBindings < Godot::SceneTree
       return
     end
     root = get_node("Children")
-    camera = root.get_camera_2d("Camera")
-    @sprite = camera && camera.get_sprite_2d("../Sprite")
-    label = get_label("Children/Score")
-    unless camera && @sprite && label && !root.get_label("Missing") &&
-           !root.get_label("Sprite") && !root.get_node_2d("Score")
+    camera = root.get_node("Camera")
+    @sprite = camera && camera.get_node("../Sprite")
+    label = get_node("Children/Score")
+    unless camera && @sprite && label && root.get_node_or_null("Missing").nil? &&
+           !root.get_node("Sprite").is_a?(Godot::Label) && !root.get_node("Score").is_a?(Godot::Node2D)
       puts "FAIL: typed child lookup"
       quit(1)
       return
@@ -84,7 +84,7 @@ class CheckBindings < Godot::SceneTree
     @sprite.region_rect = Godot::Rect2.new(Godot::Vector2.new(32, 0), Godot::Vector2.new(32, 32))
     rect = @sprite.region_rect
     rect.position.x = 0
-    player = get_node_2d("Player")
+    player = get_node("Player")
     bounds = player.get_viewport_rect
     corner = bounds.position.x + bounds.size.x
     player.position = Godot::Vector2.new((corner + 10).clamp(bounds.position.x, corner), 20)
@@ -109,13 +109,13 @@ class CheckBindings < Godot::SceneTree
     @sprite.flip_h = true
     label.set_text("Score 42")
     GC.start
-    unless get_camera_2d("Children/Camera").zoom.y == 3.0 &&
-           get_sprite_2d("Children/Sprite").flip_h && root.get_label("Score").text == "Score 42"
+    unless get_node("Children/Camera").zoom.y == 3.0 &&
+           get_node("Children/Sprite").flip_h && root.get_node("Score").text == "Score 42"
       puts "FAIL: native child state"
       quit(1)
       return
     end
-    @probe = root.get_node_2d("Sprite")
+    @probe = root.get_node("Sprite")
   end
 
   def _process(delta)
@@ -125,7 +125,7 @@ class CheckBindings < Godot::SceneTree
       return
     end
     if @frames == 2
-      probe = get_node_2d("Children/Sprite")
+      probe = get_node("Children/Sprite")
       @sprite.visible = false
       unless probe.is_a?(SignalProbe) && probe.equal?(@probe) && probe.position.x == 3.0 && probe.position.y == 7.0
         puts "FAIL: child lookup lost the attached script or its signal connections"
@@ -135,7 +135,7 @@ class CheckBindings < Godot::SceneTree
       @sprite.queue_free
       return
     end
-    if get_sprite_2d("Children/Sprite") || @sprite.get_camera_2d("../Camera") || @sprite.class_name != ""
+    if get_node_or_null("Children/Sprite") || @sprite.get_node_or_null("../Camera") || @sprite.class_name != ""
       puts "FAIL: freed child resolved"
       quit(1)
     else

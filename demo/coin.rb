@@ -4,7 +4,7 @@ class Coin < Godot::Area2D
   def _ready
     body_entered.connect do |body|
       if body.is_a?(PlatformPlayer)
-        get_node_2d("../..").collect(global_position.x.to_i, coin_value)
+        get_node("../..").collect(global_position.x.to_i, coin_value)
         queue_free
       end
     end

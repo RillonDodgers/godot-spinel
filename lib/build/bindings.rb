@@ -4,8 +4,8 @@ require_relative "../../src/bindings"
 module Build
   class Bindings
     INDEX = "build/binding-names.json"
-    INPUTS = %w[src/selection.rb src/candidates.rb build/extension_api.json src/bindings.rb
-                src/binding_rbs.rb src/exports.rb .rufo .clang-format mise.toml] + [__FILE__]
+    INPUTS = %w[src/catalog.rb src/runtime_bindings.rb src/runtime_source.rb src/variants.rb src/selection.rb build/extension_api.json src/bindings.rb
+                src/exports.rb .rufo .clang-format mise.toml] + [__FILE__]
     OUTPUTS = %w[binding-names.json profile.json bindings.rbs spinel.rbs bindings.inc bindings.rb
                  wrappers.json bindings-skipped.txt export_rules.inc fingerprint.h].map { "build/#{it}" }
 

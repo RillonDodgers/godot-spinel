@@ -1,9 +1,9 @@
 class Ingot < Godot::Area2D
   def configure(key, metal, tint)
-    get_node_2d("Icon").modulate = tint
+    get_node("Icon").modulate = tint
     body_entered.connect do |body|
       if body.is_a?(PlatformPlayer)
-        get_node_2d("../..").collect_ingot(key, metal)
+        get_node("../..").collect_ingot(key, metal)
         queue_free
       end
     end

@@ -1,6 +1,4 @@
 module Godot
-  ffi_func :gs_set_text, [:uint64, :str, :str], :void
-  ffi_func :gs_get_text, [:uint64, :str], :str
   ffi_func :gs_add_scene, [:str, :str], :int
   ffi_func :gs_script_path, [:uint64, :str], :str
   ffi_func :gs_node_class, [:uint64, :str], :str
@@ -9,24 +7,11 @@ module Godot
   ffi_func :gs_quit, [:int], :void
 
   ffi_func :gs_release_resource, [:uint64], :int
-  ffi_func :gs_object_valid, [:uint64, :str], :int
   ffi_func :gs_connect, [:uint64, :str, :int, :int], :int
   ffi_func :gs_queue_free, [:uint64], :void
   ffi_func :gs_spawn_scene, [:uint64, :str, :str, :double, :double], :uint64
 
-  def self.object_id_for(value, type)
-    return 0 if value.nil?
-    raise TypeError, "Expected Godot #{type}" unless value.is_a?(Godot::Object)
-    id = value.__native_id
-    raise TypeError, "Invalid or freed #{type}" unless id && Godot.gs_object_valid(id, type) == 1
-    id
-  end
-
-  # Only attachments have identity in the registry. Never rebind an existing
-  # script, which would reset its signal connections and other per-node state.
-  def self.resolve_node_2d(id)
-    $node_scripts[id] || Godot::Node2D.new.__bind(id)
-  end
+  ffi_func :gs_signal_arg, [:int], :void
 
   class BlockSignal
     def initialize(source, name, arity, connections)
@@ -57,13 +42,23 @@ module Godot
       self
     end
 
-    def dispatch(argument)
-      count = @handlers.length
-      if @arity == 0
-        count.times { |i| @handlers[i].call }
-      else
-        node = Godot.resolve_node_2d(argument)
-        count.times { |i| @handlers[i].call(node) }
+    def dispatch(count)
+      args = []
+      count.times do |i|
+        Godot.gs_signal_arg(i)
+        args << Godot.read_variant(0)
+        Godot.gs_pop
+      end
+      @handlers.length.times do |i|
+        handler = @handlers[i]
+        case count
+        when 0 then handler.call
+        when 1 then handler.call(args[0])
+        when 2 then handler.call(args[0], args[1])
+        when 3 then handler.call(args[0], args[1], args[2])
+        when 4 then handler.call(args[0], args[1], args[2], args[3])
+        when 5 then handler.call(args[0], args[1], args[2], args[3], args[4])
+        end
       end
     end
   end
@@ -78,17 +73,13 @@ module Godot
   ffi_func :gs_set_export_string, [:uint64, :int, :int, :str], :void
 
   class RefCounted
-    # Drop this attachment's shared hold on the ID before scene teardown.
+    # Drop the shared native reference before the next collection.
     def release
       Godot.gs_release_resource(@native_id) == 1
     end
   end
 
-  class Node
-    # Declarations are compiled to accessors and native metadata by generate.rb.
-    def self.export(name, default:)
-    end
-
+  class Object
     def __signal(source, name, arity)
       @connections.each do |signal|
         return signal if signal && signal.matches(source, name)
@@ -104,6 +95,13 @@ module Godot
       @connections[token].dispatch(argument)
     end
 
+  end
+
+  class Node
+    # Declarations are compiled to accessors and native metadata by generate.rb.
+    def self.export(name, default:)
+    end
+
     def queue_free
       Godot.gs_queue_free(@native_id)
     end
@@ -111,24 +109,14 @@ module Godot
     def spawn_scene(path, name, x, y)
       id = Godot.gs_spawn_scene(@native_id, path, name, x, y)
       raise "Could not spawn #{path}" if id == 0
-      Godot.resolve_node_2d(id)
+      Godot.resolve(id)
     end
 
-    def initialize(path = ".", root = nil)
-      @native_id = root
-      @path = path
-    end
-
-    def __native_id
-      Godot.gs_child_id(@native_id || Godot.gs_current_id, @path || ".", ".", "Node")
-    end
-
-    def text=(value)
-      Godot.gs_set_text(@native_id || Godot.gs_current_id, @path, value)
-    end
-
-    def text
-      Godot.gs_get_text(@native_id || Godot.gs_current_id, @path)
+    def __bind(id)
+      @native_id = id
+      @connections = []
+      @path = "."
+      self
     end
 
     def script_path
@@ -148,20 +136,28 @@ module Godot
     end
 
     def get_node(path)
-      Node.new(path, @native_id || Godot.gs_current_id)
+      get_node_or_null(path) || raise("Missing node: #{path}")
+    end
+
+    def get_node_or_null(path)
+      Godot.resolve(Godot.gs_child_id(__native_id, ".", path, "Node"))
     end
   end
 
   class SceneTree
     def get_node(path)
-      Node.new(path, Godot.gs_current_id)
+      get_node_or_null(path) || raise("Missing node: #{path}")
+    end
+
+    def get_node_or_null(path)
+      Godot.resolve(Godot.gs_child_id(__native_id, ".", path, "Node"))
     end
 
     def add_scene(path, name)
       Godot.gs_add_scene(path, name) == 1
     end
 
-    def quit(code)
+    def quit(code = 0)
       Godot.gs_quit(code)
     end
   end

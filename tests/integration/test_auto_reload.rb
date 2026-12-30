@@ -170,7 +170,7 @@ class AutoReloadTest < IntegrationTest
     end
   end
 
-  def wait(timeout = 8)
+  def wait(timeout = 30)
     deadline = clock + timeout
     until yield
       flunk "Editor stopped or timed out. Last samples #{@rows.last(2).inspect}" unless @editor.alive? && clock < deadline

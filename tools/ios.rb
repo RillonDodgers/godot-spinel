@@ -46,7 +46,6 @@ module IOS
     unless team&.match?(/\A[A-Z0-9]{10}\z/) && bundle&.match?(/\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z/)
       abort "Set IOS_TEAM and IOS_BUNDLE as described in docs/ios.md"
     end
-    ENV["SPINEL_PROFILE"] = "pulse"
     OUTPUT.mkpath
     Dir.mktmpdir(nil, ROOT / "build") do |work|
       Dir.chdir(work) do

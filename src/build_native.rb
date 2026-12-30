@@ -164,6 +164,7 @@ module Spinel
     def spinel
       flags = "flags"
       inputs = %W[entry.rb ruby-sources.sha256 #{@support}/game.rb compiled.rb #{@bindings}/spinel.rbs] + [__FILE__]
+      inputs << "#{@support}/variants.rb" if File.exist?("#{@support}/variants.rb")
       if Spinel.stale?(flags, *inputs) || !%w[game.h game.c].all? { File.exist?(it) }
         started = Spinel.clock
         FileUtils.mkdir_p("spinel")

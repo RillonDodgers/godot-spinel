@@ -19,7 +19,7 @@ module Build
     # The manifest hashes these files in insertion order.
     def self.files(host)
       files = { "build.rb" => "src/sdk.rb" }
-      %w[build_native.rb generate.rb exports.rb game.rb].each { files["ruby/#{it}"] = "src/#{it}" }
+      %w[build_native.rb generate.rb runtime_source.rb variants.rb exports.rb game.rb].each { files["ruby/#{it}"] = "src/#{it}" }
       %w[bindings.rbs spinel.rbs wrappers.json binding-names.json fingerprint.h].each do |name|
         files["bindings/#{name}"] = "build/#{name}"
       end

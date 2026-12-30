@@ -32,10 +32,10 @@ class Check < Godot::SceneTree
     @seconds += delta
     case @step
     when 1
-      counter = get_control("Second")
+      counter = get_node("Second")
       counter.custom_minimum_size = Godot::Vector2.new(240.0, 120.0)
       counter.set_size(Godot::Vector2.new(320.0, 180.0))
-      unless counter.is_a?(Main) && counter.equal?(get_control("Second")) &&
+      unless counter.is_a?(Main) && counter.equal?(get_node("Second")) &&
              counter.custom_minimum_size.x == 240.0 && counter.get_size.y == 180.0
         puts "FAIL: counter identity or Control sizing"
         quit(1)

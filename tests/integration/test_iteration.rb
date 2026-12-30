@@ -62,7 +62,7 @@ class IterationTest < IntegrationTest
       class Added < Godot::SceneTree
         def _initialize
           add_scene("res://player.tscn", "Player")
-          node = get_node_2d("Player")
+          node = get_node("Player")
           node.skew = 0.25
           if (node.skew - 0.25).abs < 0.001
             puts "PASS: added script and newly referenced property"
@@ -83,7 +83,7 @@ class IterationTest < IntegrationTest
       assert_equal before.fetch(name), after.fetch(name), name
     end
     compiled = (game_cache(root) / "compiled.rb").read
-    assert_equal skew, compiled.include?("def get_skew")
+    assert_equal skew, compiled.include?("def skew=")
     assert_matches_clean_build(probe)
   end
 

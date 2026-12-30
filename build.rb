@@ -21,7 +21,7 @@ module Build
 
     def build
       return Cleaner.clean if @mode == "clean"
-      abort "Package the demo binding profile only" if Spinel.profile != "demo" && @mode == "package"
+      Spinel.profile
 
       GodotAPI.prepare
       return GodotAPI.report_coverage if @mode == "coverage"

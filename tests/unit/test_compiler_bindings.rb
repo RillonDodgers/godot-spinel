@@ -1,58 +1,49 @@
 require "minitest/autorun"
 require_relative "../../src/generate"
-require_relative "../../src/bindings"
-require_relative "../support/registry"
 
 class CompilerBindingsTest < Minitest::Test
-  include Spinel
-  include Registry
-
   def setup
-    generator = BindingGenerator.new({}, Selection.new({ "classes" => [] }, [], []))
-    generator.bindings = inherited_bindings
-    generator.enums = {}
-    with_registry(TYPES, TYPES.slice("int")) do
-      generator.generate_ruby
-      @index = generator.compiler_index
-    end
-    @full = (generator.ffi + generator.ruby).join("\n") + "\n"
-  end
-
-  def test_inherited_property_includes_all_matching_receivers_and_ffi
-    ruby = compiler_bindings(@index, "node.value", "ready.connect")
-    %w[base sibling].each do |owner|
-      assert_includes ruby, "ffi_func :gs_#{owner}_read_value,"
-      assert_includes ruby, "Godot.gs_#{owner}_read_value("
-    end
-    assert_includes ruby, "class Child < Base"
-    assert_includes ruby, "def ready"
-    refute_includes ruby, "other"
-  end
-
-  def test_direct_ffi_and_property_removal
-    ruby = compiler_bindings(@index, "Godot.gs_child_other(1)", "")
-    assert_includes ruby, "ffi_func :gs_child_other,"
-    refute_includes ruby, "read_value"
-    refute_includes ruby, "def ready"
-  end
-
-  def test_dynamic_lookup_preserves_every_wrapper_in_order
-    assert_equal @full, compiler_bindings(@index, "node.public_send(name)", "")
-  end
-
-  private
-
-  def inherited_bindings
-    {
-      "Base" => class_binding("Base", "read_value"),
-      "Child" => class_binding("Child", "other", parent: "Base",
-                               properties: { "value" => ["read_value", nil] }, signals: { "ready" => 0 }),
-      "Sibling" => class_binding("Sibling", "read_value"),
+    @index = {
+      "runtime" => {
+        "Node" => [1, nil, { "name" => [1, false, 0, 0, "property"] }],
+        "Base" => [2, "Node", { "value" => [2, false, 0, 0, "property"] }],
+        "Child" => [3, "Base", { "start" => [3, false, 2, 1, "method"] }],
+        "Sibling" => [4, "Node", { "value" => [2, false, 0, 0, "property"] }],
+      },
+      "values" => {},
+      "enums" => { "Child::Mode" => { "ON" => 1 } },
     }
   end
 
-  def class_binding(owner, name, parent: nil, properties: {}, signals: {})
-    method = MethodBinding.new(owner, name, Signature.new([], "int"), false)
-    ClassBinding.new(parent, false, [method], properties, signals)
+  def test_inherited_property_includes_all_matching_receivers
+    ruby = Spinel.compiler_bindings(@index, "node.value", "node.name")
+    assert_equal 2, ruby.scan("def value(").size
+    assert_includes ruby, "class Child < Base"
+    assert_includes ruby, "def name("
+    refute_includes ruby, "def start("
+    refute_includes ruby, "module Mode"
+  end
+
+  def test_factory_includes_unmentioned_return_types
+    source = Spinel.compiler_bindings(@index, "", "")
+    assert_includes source, "when 3 then Godot::Child.new(id)"
+    refute_includes source, "Godot.construct(3)"
+  end
+
+  def test_defaults_and_construction
+    source = Spinel.compiler_bindings(@index, "Godot::Child.new.start(Godot::Child::Mode::ON)", "")
+    assert_includes source, "def start(*args)"
+    assert_includes source, "Godot.construct(3)"
+    assert_includes source, "ON = 1"
+  end
+
+  def test_ancestor_script_has_only_missing_forwarders
+    script = Spinel::Script.new("shared.rb", "Shared", "Base", [], [])
+    ruby = Spinel.compiler_bindings(@index, "start(1); value", "", [script])
+    mixin = ruby.split("module SpinelForShared").last
+    assert_includes mixin, "include SpinelForShared"
+    assert_includes mixin, "def start(*args)"
+    refute_includes mixin, "def value"
+    refute_includes ruby, "method_missing"
   end
 end

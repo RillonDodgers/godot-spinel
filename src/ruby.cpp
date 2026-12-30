@@ -23,7 +23,6 @@
 #include <godot_cpp/classes/engine_debugger.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/classes/file_access.hpp>
-#include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/resource_format_loader.hpp>
 #include <godot_cpp/classes/resource_format_saver.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
@@ -72,17 +71,7 @@ extern "C" GDE_EXPORT uint64_t gs_child_id(uint64_t root_id, const char *base, c
     Node *child = parent ? parent->get_node_or_null(NodePath(String::utf8(path))) : nullptr;
     return child && child->is_class(String::utf8(type)) ? child->get_instance_id() : 0;
 }
-static uint64_t borrow_node(Node *node) {
-    return node ? node->get_instance_id() : 0;
-}
-
-extern "C" GDE_EXPORT int gs_object_valid(uint64_t id, const char *type) {
-    Object *object = ObjectDB::get_instance(id);
-    return object && object->is_class(String::utf8(type));
-}
-
-static uint64_t retain_resource(const Ref<RefCounted> &resource);
-#include "bindings.inc"
+#include "variant_bridge.h"
 
 extern "C" GDE_EXPORT void gs_queue_free(uint64_t id) {
     auto *node = Object::cast_to<Node>(ObjectDB::get_instance(id));
@@ -109,15 +98,6 @@ extern "C" GDE_EXPORT uint64_t gs_spawn_scene(uint64_t parent_id, const char *pa
     return id;
 }
 
-extern "C" GDE_EXPORT void gs_set_text(uint64_t root_id, const char *path, const char *value) {
-    Label *label = Object::cast_to<Label>(lookup(root_id, path));
-    ERR_FAIL_NULL_MSG(label, "Ruby expected a Label at " + String::utf8(path));
-    label->set_text(String::utf8(value));
-}
-extern "C" GDE_EXPORT const char *gs_get_text(uint64_t root_id, const char *path) {
-    auto *label = Object::cast_to<Label>(lookup(root_id, path));
-    return label ? as_utf8(label->get_text()) : "";
-}
 extern "C" GDE_EXPORT const char *gs_script_path(uint64_t root_id, const char *path) {
     Node *node = lookup(root_id, path);
     ERR_FAIL_NULL_V(node, "");
@@ -178,7 +158,14 @@ struct CallbackNames {
     StringName process{"_process"}, physics{"_physics_process"};
     StringName ready{"_ready"}, initialize{"_initialize"};
     StringName exiting{"_spinel_source_exiting"};
-    StringName signal{"_spinel_signal"}, notify{"_spinel_notify"};
+    StringName signals[6] = {"_spinel_signal0", "_spinel_signal1", "_spinel_signal2",
+                             "_spinel_signal3", "_spinel_signal4", "_spinel_signal5"};
+
+    int signal_arity(const StringName &name) const {
+        for (size_t i = 0; i < std::size(signals); ++i)
+            if (name == signals[i]) return int(i);
+        return -1;
+    }
 };
 static std::optional<CallbackNames> callbacks_by_name;
 
@@ -186,8 +173,8 @@ int ScriptInfo::arity(const StringName &method) const {
     const auto &names = *callbacks_by_name;
     if (processes && method == names.process) return 1;
     if (physics && method == names.physics) return 1;
-    if (method == names.signal) return 2;
-    if (method == names.notify || method == names.exiting) return 1;
+    if (method == names.exiting) return 1;
+    if (int args = names.signal_arity(method); args >= 0) return args + 1;
     if (has_start && method == (std::strcmp(start, "_ready") == 0 ? names.ready : names.initialize)) return 0;
     return -1;
 }
@@ -296,7 +283,11 @@ static Error load_game(const char *prepared = nullptr) {
     } else {
         result = ERR_INVALID_DATA;
 #else
-        if (previous) close_game(previous);
+        if (previous) {
+            close_game(previous);
+            opaque_values.clear();
+            resources.clear();
+        }
     } else if (candidate || next) {
         if (candidate) close_game(candidate);
         result = ERR_INVALID_DATA;
@@ -756,9 +747,6 @@ struct Instance {
     const ScriptInfo *info;
     int64_t id;
 
-    // The current callback's attachment owns one reference per returned ID.
-    // No Ruby pointer or gameplay-module destructor crosses a reload.
-    std::unordered_map<uint64_t, Ref<RefCounted>> retained;
     std::vector<Connection> connections;
     std::vector<Variant> values;
 
@@ -782,15 +770,8 @@ struct Instance {
         return ok;
     }
 };
-static uint64_t retain_resource(const Ref<RefCounted> &resource) {
-    if (!active_instance || resource.is_null()) return 0;
-    uint64_t id = resource->get_instance_id();
-    active_instance->retained.emplace(id, resource);
-    return id;
-}
-
 extern "C" GDE_EXPORT int gs_release_resource(uint64_t id) {
-    return active_instance && active_instance->retained.erase(id) != 0;
+    return resources.erase(id) != 0;
 }
 
 // Resolve the receiving node, including cross-script calls. During initialize
@@ -838,7 +819,7 @@ extern "C" GDE_EXPORT void gs_set_export_string(uint64_t id, int script, int slo
 // The active script owns the blocks. Sources are borrowed for their time in the tree.
 static void disconnect_source(Instance *instance, uint64_t id, bool notify) {
     Object *source = ObjectDB::get_instance(id);
-    if (source && source != instance->owner) {
+    if (source && source != instance->owner && Object::cast_to<Node>(source)) {
         Callable cleanup = Callable(instance->owner, callbacks_by_name->exiting).bind(id);
         if (source->is_connected("tree_exiting", cleanup)) source->disconnect("tree_exiting", cleanup);
     }
@@ -853,15 +834,16 @@ static void disconnect_source(Instance *instance, uint64_t id, bool notify) {
 }
 
 extern "C" GDE_EXPORT int gs_connect(uint64_t id, const char *name, int count, int token) {
-    auto *source = Object::cast_to<Node>(ObjectDB::get_instance(id));
+    ERR_FAIL_COND_V(count < 0 || size_t(count) >= std::size(callbacks_by_name->signals), 0);
+    auto *source = ObjectDB::get_instance(id);
     ERR_FAIL_COND_V(!active_instance || !source, 0);
     auto &connections = active_instance->connections;
     ERR_FAIL_COND_V(token < 0 || token > int(connections.size()), 0);
     ERR_FAIL_COND_V(token < int(connections.size()) && connections[token].source, 0);
     StringName signal(String::utf8(name));
-    Callable callback = Callable(current, count ? callbacks_by_name->signal : callbacks_by_name->notify).bind(token);
+    Callable callback = Callable(current, callbacks_by_name->signals[count]).bind(token);
     ERR_FAIL_COND_V(source->connect(signal, callback) != OK, 0);
-    if (source != current) {
+    if (source != current && Object::cast_to<Node>(source)) {
         Callable cleanup = Callable(current, callbacks_by_name->exiting).bind(id);
         if (!source->is_connected("tree_exiting", cleanup) && source->connect("tree_exiting", cleanup) != OK) {
             source->disconnect(signal, callback);
@@ -898,7 +880,7 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
         if (id && id != instance->owner->get_instance_id()) disconnect_source(instance, id, true);
         return;
     }
-    if (method == callbacks_by_name->signal || method == callbacks_by_name->notify) {
+    if (callbacks_by_name->signal_arity(method) >= 0) {
         const Variant &slot = *static_cast<const Variant *>(args[count - 1]);
         int token = int(slot);
         if (slot.get_type() != Variant::INT || token < 0 || token >= int(instance->connections.size())) {
@@ -908,14 +890,11 @@ static void invoke(void *data, const void *name, const void *const *args, GDExte
             return;
         }
         if (!instance->connections[token].source) return;
-        int64_t argument = 0;
-        if (count == 2) {
-            const Variant &value = *static_cast<const Variant *>(args[0]);
-            auto *node = Object::cast_to<Node2D>((Object *)value);
-            if (!node) return;
-            argument = node->get_instance_id();
-        }
-        instance->send(SIGNAL_EVENT, 0, token, argument);
+        gs_begin();
+        for (int i = 0; i < count - 1; ++i)
+            calls.back().signal.push_back(*static_cast<const Variant *>(args[i]));
+        instance->send(SIGNAL_EVENT, 0, token, count - 1);
+        gs_finish();
         return;
     }
     double delta = 0;
@@ -1066,6 +1045,8 @@ static void stop(ModuleInitializationLevel level) {
 #endif
     memdelete(language);
     language = nullptr;
+    opaque_values.clear();
+    opaque_values.clear();
     resources.clear();
     callbacks_by_name.reset();
 #ifndef SPINEL_STATIC_GAME

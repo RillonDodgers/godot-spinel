@@ -10,6 +10,8 @@ class PackagingTest < Minitest::Test
     "build.rb" => "src/sdk.rb",
     "ruby/build_native.rb" => "src/build_native.rb",
     "ruby/generate.rb" => "src/generate.rb",
+    "ruby/runtime_source.rb" => "src/runtime_source.rb",
+    "ruby/variants.rb" => "src/variants.rb",
     "ruby/exports.rb" => "src/exports.rb",
     "ruby/game.rb" => "src/game.rb",
     "bindings/bindings.rbs" => "build/bindings.rbs",

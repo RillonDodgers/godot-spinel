@@ -35,8 +35,16 @@ void sp_binding_register(sp_int id, sp_RbVal value, sp_int script) {
 }
 
 void sp_binding_detach(sp_int id) {
-    for (size_t i = 0; i < used; ++i)
+    int active = 0;
+    for (size_t i = 0; i < used; ++i) {
         if (handles[i].id == id && handles[i].script > 0) handles[i].script = -1;
+        if (handles[i].script > 0) active++;
+    }
+    // The last detach can be the final call before reloading the module.
+    if (!active) {
+        sp_gc_full_next = 1;
+        sp_gc_collect();
+    }
 }
 
 sp_int sp_binding_count(sp_int nodes_only) {

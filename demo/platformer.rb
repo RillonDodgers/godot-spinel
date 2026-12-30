@@ -18,7 +18,7 @@ class Platformer < Godot::Node2D
   end
 
   def _ready
-    @player = get_node_2d("Player")
+    @player = get_node("Player")
     stream(0)
   end
 
@@ -27,7 +27,7 @@ class Platformer < Godot::Node2D
     stream(center) if center != @center
     if @displayed != @score
       @displayed = @score
-      get_label("HUD/Score").set_text(score_prefix + @score.to_s)
+      get_node("HUD/Score").set_text(score_prefix + @score.to_s)
     end
   end
 
@@ -41,7 +41,7 @@ class Platformer < Godot::Node2D
     return if @collected[key]
     @collected[key] = true
     @inventory.add(metal)
-    get_label("HUD/Inventory/#{metal}").set_text(@inventory.count(metal).to_s)
+    get_node("HUD/Inventory/#{metal}").set_text(@inventory.count(metal).to_s)
   end
 
   def stream(center)
@@ -92,7 +92,7 @@ class Platformer < Godot::Node2D
       unless @collected[key]
         metal = @metals[(index * count + step) % @metals.length]
         ingot = section.spawn_scene("res://ingot.tscn", "Ingot#{step}", x + 54, y - 36)
-        ingot.configure(key, metal, get_node_2d("HUD/Inventory/#{metal}Slot/Icon").modulate)
+        ingot.configure(key, metal, get_node("HUD/Inventory/#{metal}Slot/Icon").modulate)
       end
     end
     section.spawn_scene("res://hazard.tscn", "Hazard", 800 + seed, 520)

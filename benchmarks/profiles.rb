@@ -222,7 +222,7 @@ module Profiles
       cache: "fresh objects per project, local API, runtime and godot-cpp sources, warm edits",
     }
     puts report, "Times in ms, pairs are median and p95"
-    extra.product(%w[demo expanded]).each do |count, name|
+    extra.product(%w[runtime]).each do |count, name|
       temporary_project do |root|
         report["#{name}+#{count}"] = Comparison.new(root, name, samples, count).compare
         path.write(JSON.pretty_generate(report) + "\n")

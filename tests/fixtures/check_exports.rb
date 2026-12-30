@@ -7,11 +7,11 @@ class CheckExports < Godot::SceneTree
   end
 
   def _process(delta)
-    world = get_node_2d("World")
-    player = get_node_2d("World/Player")
-    first = get_node_2d("World/Section0/Coin0")
-    second = get_node_2d("World/Section0/Coin1")
-    hazard = get_node_2d("World/Section0/Hazard")
+    world = get_node("World")
+    player = get_node("World/Player")
+    first = get_node("World/Section0/Coin0")
+    second = get_node("World/Section0/Coin1")
+    hazard = get_node("World/Section0/Hazard")
     player.motion_mode = Godot::CharacterBody2D::MotionMode::MOTION_MODE_FLOATING
     Godot::Input.mouse_mode = Godot::Input::MouseMode::MOUSE_MODE_VISIBLE
     if player.motion_mode != 1 || Godot::Input.mouse_mode != 0 ||
