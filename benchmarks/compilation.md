@@ -7,10 +7,10 @@ With eight scripts, median save-to-first-tick latency fell **63% for expanded** 
 After the [first build](../README.md#first-build-on-apple-silicon-or-linux-x86-64), run this from the repository root on an idle Apple Silicon Mac.
 
 ```sh
-mise exec -- python3 -B -m benchmarks.profiles
+mise exec -- ruby benchmarks/profiles.rb
 ```
 
-The [driver](profiles.py) prints median and nearest-rank p95 pairs and saves raw samples, summaries, machine details, versions, coverage and binary sizes in `build/profiles.json`. Use `--samples 20` for a longer run, `--extra 0` for just the base workload or `--output PATH` to keep separate reports. Each script count runs under both profiles. A clean project starts with local godot-cpp sources, the dumped API and a prebuilt Spinel runtime. It has fresh generated headers, objects, archives and libraries. OS file caches stay warm.
+The [driver](profiles.rb) prints median and nearest-rank p95 pairs and saves raw samples, summaries, machine details, versions, coverage and binary sizes in `build/profiles.json`. Use `--samples 20` for a longer run, `--extra 0` for just the base workload or `--output PATH` to keep separate reports. Each script count runs under both profiles. A clean project starts with local godot-cpp sources, the dumped API and a prebuilt Spinel runtime. It has fresh generated headers, objects, archives and libraries. OS file caches stay warm.
 
 The eight-script workload includes the seven demo scripts and SignalProbe. The larger workload adds 32 compiled Node2D subclasses with physics callbacks using the same position and vector API. The extra nodes are never instantiated, so the running platformer is unchanged. Headless Play uses the real editor plugin. A temporary observer runs after the player and verifies a new scene ID, the same game PID and the expected horizontal velocity on the first physics tick after each save. Restart time starts at the debugger request and is included in save-to-tick latency. The latter also includes detection, debounce, the watch build and module loading.
 
