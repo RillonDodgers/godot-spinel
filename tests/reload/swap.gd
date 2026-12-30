@@ -58,6 +58,8 @@ func run() -> void:
     if not await play(false): return
     if not check(publish(".invalid") and ruby.reload_gameplay() == ERR_INVALID_DATA, "ABI rejection"): return
     if not await play(false): return
+    if not check(publish(".mismatch") and ruby.reload_gameplay() == ERR_INVALID_DATA, "binding mismatch"): return
+    if not await play(false): return
     for i in 42:
         var changed := i % 2 == 0
         if not check(publish(".changed" if changed else ".original"), "publish"): return

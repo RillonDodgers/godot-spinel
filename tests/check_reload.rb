@@ -29,6 +29,20 @@ temporary_project do |root|
     }
   CPP
   system("cc", mac ? "-dynamiclib" : "-shared", "-fPIC", "-std=c++17", "-Isrc", source.to_s, "-o", (addon / ".invalid").to_s, exception: true)
+  # The other profile has the current ABI and host. Rejection must precede initialization.
+  source.write(<<~CPP)
+    #include "scripts.h"
+    #include <cstdlib>
+    extern "C" uint64_t gs_current_id();
+    extern "C" const GameAPI *spinel_game() {
+        static const ScriptInfo scripts[] = {{}};
+        static const GameAPI bad = {GAME_ABI, "other-profile", 1, scripts, gs_current_id,
+            []() -> int { std::abort(); }, [](int, int64_t, int, double, int, int64_t) { return 0; }};
+        return &bad;
+    }
+  CPP
+  system("c++", mac ? "-dynamiclib" : "-shared", "-fPIC", "-std=c++17", "-Isrc", source.to_s, host.to_s,
+         "-o", (addon / ".mismatch").to_s, exception: true)
   system("mise", "exec", "--", "godot", "--headless", "--path", project.to_s, "--import", exception: true)
   run(project, "--script", File.expand_path("tests/reload/swap.gd"))
   assert(library.dirname.glob(".spinel-*").empty?)
