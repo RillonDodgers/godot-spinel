@@ -167,10 +167,21 @@ module Profiles
     def measure_game
       godot = output("mise", "which", "godot")
       args = [godot, "--headless", "--path", @project.to_s]
-      system(*args, "--import", exception: true)
+      import_project(args)
       log, errors, status = Open3.capture3("/usr/bin/time", "-l", *args, "--fixed-fps", "60", "--script", "check_platformer.gd")
       raise log + errors unless status.success? && log.include?("PASS:") && !errors.include?("ERROR:")
       @data["godot_bytes"] = Profiles.rss(errors)
+    end
+
+    def import_project(args)
+      # Godot 4.8 can report a shutdown crash even with a successful exit.
+      2.times do |attempt|
+        log, status = capture(*args, "--import", timeout: 180)
+        crashed = log.include?("handle_crash: Program crashed")
+        return if status.success? && !crashed && !log.include?("ERROR:")
+        raise log unless attempt.zero? && crashed && log.include?("editor/editor_node.cpp")
+        warn "Godot crashed on editor shutdown. Retrying import once."
+      end
     end
 
     def measure_edit(label, path, old, new)
