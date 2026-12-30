@@ -1,6 +1,6 @@
-# Spinel Build preview
+# Spinel Build alpha
 
-Use **Godot 4.8 stable** and the ZIP matching your Windows x86_64, Linux x86_64 or macOS arm64 editor. This preview supports Play (F5). Packaged exports are unsupported.
+Use **Godot 4.8 stable** and the ZIP matching your Windows x86_64, Linux x86_64 or macOS arm64 editor. This alpha supports Play (F5). Packaged exports are unsupported. The Ruby API may change between alpha releases.
 
 ## Install
 

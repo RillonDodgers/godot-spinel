@@ -2,7 +2,7 @@
 
 [Installation guide](addon.md) · [GitHub Releases](https://github.com/RillonDodgers/godot-spinel/releases) · [Build architecture](architecture.md)
 
-The preview targets Godot 4.8 stable with Ruby 4.1.0 and Spinel 2026.12.22.1. Each ZIP contains a single host bridge. All three packages support editor Play. Export templates have no matching library. Spinel Build emits an explicit warning during export.
+The alpha targets Godot 4.8 stable with Ruby 4.1.0 and Spinel 2026.12.22.1. Each ZIP contains a single host bridge. All three packages support editor Play. Export templates have no matching library. Spinel Build emits an explicit warning during export.
 
 | Host | Bridge under `addons/godot_spinel/bin/` | Gameplay in `.godot/spinel/` | Save during Play |
 | --- | --- | --- | --- |
@@ -52,7 +52,9 @@ For a desktop release check, extract into an unrelated project, enable Spinel Bu
 
 ## 5. Release
 
-Set `Build::SDK::VERSION` in [sdk.rb](../lib/build/sdk.rb) and push a matching version tag such as `v0.1.0-preview.1`. The [release workflow](../.github/workflows/release.yml) runs only for version tags. It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
+Set `Build::SDK::VERSION` in [sdk.rb](../lib/build/sdk.rb) to the SemVer version, such as `1.0.0-alpha.1`. Commit the change and tag that commit with the matching annotated tag, such as `v1.0.0-alpha.1`. Give each new alpha its own number and tag.
+
+Pushing the tag starts the [release workflow](../.github/workflows/release.yml). It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
 
 For a Godot Asset Store submission use the tested version, the installation guide and the MIT and third-party notices. Confirm the publisher account and review the store's package requirements before submitting. Track standalone exports, Windows live reload and additional architectures [separately](roadmap.md#later-work).
 
