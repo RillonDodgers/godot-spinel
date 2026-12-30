@@ -26,6 +26,10 @@ class ScenesTest < IntegrationTest
     assert_scene_passes("check_exports.rb")
   end
 
+  def test_runtime
+    assert_scene_passes("check_runtime.gd")
+  end
+
   def test_bindings
     assert_scene_passes("check_bindings.rb")
   end

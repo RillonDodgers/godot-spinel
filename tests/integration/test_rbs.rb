@@ -1,5 +1,6 @@
 require "minitest/autorun"
 require "rbs"
+require_relative "../../lib/tests/node_assertions"
 require "open3"
 require "tmpdir"
 
@@ -12,13 +13,64 @@ class RBSTest < Minitest::Test
   end
 
   def test_ruby_methods_match_signatures_and_defaults
-    rbs = File.read(SIGNATURES)
-    ruby = File.read("build/bindings.rb")
-    rbs.scan(/^  class (\w+)( < \w+)?\n(.*?)^  end$/m) do |klass, parent, body|
-      next if klass == "BlockSignal"
-      source = ruby[/^  class #{klass}#{parent}\n(.*?)^  end$/m, 1]
-      refute_nil source, klass
-      assert_matching_methods(klass, source, body)
+    signatures = File.read(SIGNATURES).scan(/^  class (\w+)(?: < \w+)?\n(.*?)^  end$/m).to_h
+    source = File.read("build/bindings.rb")
+    assert system(RbConfig.ruby, "-c", "build/bindings.rb")
+    compiled = {}
+    owner = nil
+    source.each_line do |line|
+      if line =~ /^class (\w+)/
+        owner = $1
+        compiled[owner] ||= {}
+      elsif line =~ /^def ([\w.=]+)\((.*)\)$/ && !$1.start_with?("self.wrap_")
+        compiled[owner][$1] = $2
+      end
+    end
+    runtime = JSON.load_file("build/wrappers.json").fetch("runtime")
+    runtime.each do |klass, (_, _, methods)|
+      declarations = signatures.fetch(klass).scan(/^    def ([\w.=]+): \((.*?)\)/).to_h
+      methods.each do |name, (_, singleton, count, defaults, kind)|
+        key = singleton ? "self.#{name}" : name
+        args = declarations.fetch(key).gsub(/\[.*?\]/) { it.delete(",") }.split(", ")
+        assert_equal defaults, args.count { it.start_with?("?") }, "#{klass}.#{key}"
+        assert_equal count + (kind == "vararg" ? 1 : 0), args.size, "#{klass}.#{key}"
+        next if klass == "SceneTree" && key == "quit"
+        params = compiled.fetch(klass).fetch(key)
+        expected = defaults > 0 || kind == "vararg" ? "*args" : Array.new(count) { "arg#{it}" }.join(", ")
+        assert_equal expected, params, "#{klass}.#{key}"
+      end
+    end
+  end
+
+  def test_every_runtime_node_and_declared_member_has_a_binding
+    nodes = NodeAssertions.new(JSON.load_file("build/extension_api.json")).nodes
+    runtime = JSON.load_file("build/wrappers.json").fetch("runtime")
+    bases = JSON.load_file("build/binding-names.json").fetch("reserved").keys
+    assert_equal [*nodes.map { it.fetch("name") }, "SceneTree"].sort, bases.sort
+    nodes.each do |node|
+      name = node.fetch("name")
+      _, parent, methods = runtime.fetch(name)
+      assert_equal node.fetch("inherits"), parent
+      node.fetch("methods", []).each do |method|
+        next if method["is_virtual"]
+        key = method.fetch("name")
+        if name == "Node" && %w[get_node get_node_or_null set_process queue_free].include?(key)
+          assert_includes File.read("src/game.rb"), "def #{key}"
+        else
+          slot = methods[key] || methods["godot_#{key}"]
+          assert_includes %w[method vararg], slot&.last, "#{name}.#{key}"
+        end
+      end
+      node.fetch("properties", []).each do |prop|
+        key = prop.fetch("name")
+        assert methods.key?(key), "#{name}.#{key}" unless prop["getter"].to_s.empty?
+        assert methods.key?("#{key}="), "#{name}.#{key}=" unless prop["setter"].to_s.empty?
+      end
+      node.fetch("signals", []).each do |signal|
+        key = signal.fetch("name")
+        assert_equal "signal", (methods["#{key}_signal"] || methods[key])&.last, "#{name}.#{key}"
+        assert_operator signal.fetch("arguments", []).size, :<=, 5
+      end
     end
   end
 
@@ -44,27 +96,20 @@ class RBSTest < Minitest::Test
     SOURCE
   end
 
-  def test_typed_lookup_ignores_an_unknown_result_class
-    assert_compiles(SIGNATURES, label_lookup)
-  end
-
-  def test_typed_lookup_checks_a_known_result_class
-    assert_rejected(SIGNATURES, "module Godot; class Label; end; end\n" + label_lookup)
+  def test_required_lookup_rejects_non_node_return
+    assert_rejected(SIGNATURES, <<~SOURCE)
+      module Godot
+        class Node
+          def get_node(path)
+            1
+          end
+        end
+      end
+      puts Godot::Node.new.get_node("x")
+    SOURCE
   end
 
   private
-
-  def assert_matching_methods(klass, source, body)
-    methods = source.scan(/^    def ([\w.=]+)(?:\((.*?)\))?$/).to_h
-    body.scan(/^    def ([\w.=]+): \((.*?)\)/) do |name, args|
-      assert methods.key?(name), "#{klass}##{name}"
-      params = methods.delete(name).to_s
-      assert_equal params.split(", ").size, args.split(", ").size, name
-      assert_equal params.empty?, args.empty?, name
-      assert_equal params.scan(" = ").size, args.split(", ").count { it.start_with?("?") }, name
-    end
-    assert_empty methods.keys - %w[__bind __native_id], klass
-  end
 
   def inherited_return(value)
     <<~SOURCE
@@ -76,19 +121,6 @@ class RBSTest < Minitest::Test
         end
       end
       puts Godot::CanvasItem.new.get_z_index
-    SOURCE
-  end
-
-  def label_lookup
-    <<~SOURCE
-      module Godot
-        class Node
-          def get_label(path)
-            1
-          end
-        end
-      end
-      puts Godot::Node.new.get_label("x")
     SOURCE
   end
 

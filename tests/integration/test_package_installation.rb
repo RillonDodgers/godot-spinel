@@ -78,8 +78,10 @@ class PackageInstallationTest < IntegrationTest
     copy_tree("demo", path, %w[.godot addons])
     project = install(path)
     FileUtils.cp(%w[tests/fixtures/check_platformer.gd tests/fixtures/signal_probe.rb], path)
+    FileUtils.cp(%w[tests/fixtures/check_runtime.gd tests/fixtures/runtime_probe.rb], path)
     project.use_probe("build")
     assert_offline_run(project, "--editor")
+    assert_offline_run(project, "--script", "check_runtime.gd")
     assert_offline_run(project, "--fixed-fps", "60", "--script", "check_platformer.gd")
   end
 

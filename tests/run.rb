@@ -32,7 +32,7 @@ integration("build_cli")
 Command.run(RbConfig.ruby, "build.rb")
 %w[rbs exports iteration reload auto_reload].each { integration(it) }
 integration("scenes", "SPINEL_TEST_DISPLAY" => display ? "1" : "0")
-%w[probe expanded].each { |profile| integration("families", "SPINEL_PROFILE" => profile) }
+integration("families")
 
 template = File.expand_path("~/Library/Application Support/Godot/export_templates/4.8.stable/macos.zip")
 if RUBY_PLATFORM.include?("darwin") && File.exist?(template)
