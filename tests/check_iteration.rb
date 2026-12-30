@@ -13,7 +13,7 @@ class IterationCheck
   def main
     FileUtils.cp("tests/exports/live.gd", @addon / "live.gd")
     config = @addon / "plugin.cfg"
-    config.write(config.read.gsub("plugin.gd", "live.gd"))
+    config.write(config.read.gsub("development.gd", "live.gd"))
     check_unchanged_build
     check_edit("Gameplay", "platform_player.rb", "* speed", "* speed * 0.5")
     check_edit("Helper", "lib/movement.rb", "120.0", "130.0")

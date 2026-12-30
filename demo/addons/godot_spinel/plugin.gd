@@ -15,51 +15,18 @@ class GameplayDebugger extends EditorDebuggerPlugin:
 		if not sent:
 			push_warning("Spinel: no active debugger session for gameplay reload")
 
-class GameplayExport extends EditorExportPlugin:
-	signal build_finished(output: String)
-	var blocked_option := ""
-	var original_template := ""
-
+class ExportWarning extends EditorExportPlugin:
 	func _get_name() -> String:
-		return "Spinel"
+		return "Spinel Build"
 
-	func _supports_platform(platform: EditorExportPlatform) -> bool:
-		return platform.get_os_name() == "macOS"
+	func _supports_platform(_platform: EditorExportPlatform) -> bool:
+		return true
 
-	func _export_begin(features: PackedStringArray, debug: bool, _path: String, _flags: int) -> void:
-		if "macos" not in features:
-			return
-		var output := []
-		var started := Time.get_ticks_msec()
-		var script := ProjectSettings.globalize_path("res://../build.rb")
-		if get_option("binary_format/architecture") != "arm64":
-			output.append("Select arm64 in Binary Format → Architecture.")
-		elif OS.execute("ruby", [script, "release"], output, true) == 0:
-			print("Spinel: optimized gameplay ready in %d ms" % (Time.get_ticks_msec() - started))
-			build_finished.emit("")
-			return
-		var message := "Spinel export build failed.\n" + "\n".join(output)
-		get_export_platform().add_message(EditorExportPlatform.EXPORT_MESSAGE_ERROR, "Spinel", message)
-		build_finished.emit(message)
-		# Godot 4.8 ignores callback return values and even error messages.
-		# The macOS exporter opens the template BEFORE erasing a previous app.
-		blocked_option = "custom_template/debug" if debug else "custom_template/release"
-		original_template = get_option(blocked_option)
-		get_export_preset().set(blocked_option, "res://project.godot/Spinel-build-failed.zip")
+	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:
+		get_export_platform().add_message(EditorExportPlatform.EXPORT_MESSAGE_WARNING, "Spinel Build",
+			"Spinel supports editor Play only. Windows and Linux exports are unsupported.")
 
-	func _export_end() -> void:
-		if blocked_option:
-			get_export_preset().set(blocked_option, original_template)
-			blocked_option = ""
-
-	func _export_file(path: String, _type: String, features: PackedStringArray) -> void:
-		if "macos" in features and path.ends_with(".rb"):
-			# Preserve resource identity. The compiled script table supplies
-			# the base class, methods and export declarations at runtime.
-			add_file(path, "# AOT\n".to_utf8_buffer(), false)
-			skip()
-
-var exporter := GameplayExport.new()
+var exporter: EditorExportPlugin = ExportWarning.new()
 var debugger_plugin := GameplayDebugger.new()
 var errors: VBoxContainer
 var worker := Thread.new()
@@ -67,16 +34,19 @@ var sources := {}
 var next_scan := 0
 var due := 0
 var started := 0
-var builder := ProjectSettings.globalize_path("res://").path_join("../build.rb")
-
-func _export_result(output: String) -> void:
-	_clear_errors()
-	if output:
-		_show_errors(output)
+var project := ProjectSettings.globalize_path("res://").simplify_path()
+var sdk := ProjectSettings.globalize_path("res://addons/godot_spinel/sdk")
+var mise := "mise"
+const MISE_SETTING := "spinel/build/mise_path"
 
 func _enter_tree() -> void:
 	set_process(OS.get_name() != "Windows")
-	exporter.build_finished.connect(_export_result)
+	var settings := EditorInterface.get_editor_settings()
+	if not settings.has_setting(MISE_SETTING):
+		settings.set_setting(MISE_SETTING, "")
+	settings.add_property_info({"name": MISE_SETTING, "type": TYPE_STRING, "hint": PROPERTY_HINT_GLOBAL_FILE})
+	settings.settings_changed.connect(_read_settings)
+	_read_settings()
 	add_export_plugin(exporter)
 	add_debugger_plugin(debugger_plugin)
 	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_refresh_scripts)
@@ -126,7 +96,7 @@ func _exit_tree() -> void:
 	EditorInterface.get_script_editor().editor_script_changed.disconnect(_ruby_indentation)
 	EditorInterface.get_editor_settings().settings_changed.disconnect(_ruby_indentation)
 	remove_export_plugin(exporter)
-	exporter.build_finished.disconnect(_export_result)
+	EditorInterface.get_editor_settings().settings_changed.disconnect(_read_settings)
 	remove_debugger_plugin(debugger_plugin)
 	if worker.is_started():
 		worker.wait_to_finish()
@@ -182,9 +152,41 @@ func _scan(path := "res://", result := {}) -> Dictionary:
 				_scan(path.path_join(name), result)
 	return result
 
-static func _compile(script: String) -> Dictionary:
+func _read_settings() -> void:
+	var path: String = EditorInterface.get_editor_settings().get_setting(MISE_SETTING)
+	mise = path if path else "mise"
+
+func _compile(mode: String) -> Dictionary:
+	var executable := mise
+	if executable != "mise" and not executable.is_absolute_path():
+		return {"status": 1, "output": "Use an absolute mise path in Editor Settings > Spinel > Build."}
+	var written := {}
+	for key in ["MISE_EXEC_AUTO_INSTALL", "MISE_AUTO_INSTALL", "MISE_OFFLINE"]:
+		written[key] = OS.get_environment(key) if OS.has_environment(key) else null
+		OS.set_environment(key, "1" if key == "MISE_OFFLINE" else "0")
+	var result := _run_mise(executable, mode)
+	for key in written:
+		if written[key] == null:
+			OS.unset_environment(key)
+		else:
+			OS.set_environment(key, written[key])
+	return result
+
+func _run_mise(executable: String, mode: String) -> Dictionary:
+	var manifest = JSON.parse_string(FileAccess.get_file_as_string(sdk.path_join("manifest.json")))
+	if not manifest is Dictionary:
+		return {"status": 1, "output": "Missing Spinel SDK manifest. Reinstall the addon."}
+	var tools := ["ruby@" + str(manifest.ruby), "spinel@" + str(manifest.spinel)]
 	var output := []
-	var status := OS.execute("ruby", [script, "watch"], output, true)
+	for tool in tools:
+		var code := OS.execute(executable, ["-C", sdk, "where", tool], output, true)
+		if code == -1 or code == 127:
+			return {"status": 1, "output": "Cannot run mise. Set its absolute path in Editor Settings > Spinel > Build."}
+		if code != 0:
+			return {"status": 1, "output": "Missing %s. Run mise install %s before Play." % [tool, tool]}
+		output.clear()
+	var args := ["-C", sdk, "exec"] + tools + ["--", "ruby", "build.rb", project, mode, executable]
+	var status := OS.execute(executable, args, output, true)
 	return {"status": status, "output": "\n".join(output)}
 
 func _process(_delta: float) -> void:
@@ -220,7 +222,7 @@ func _process(_delta: float) -> void:
 		_clear_errors()
 		started = now
 		print("Spinel: compiling saved Ruby changes")
-		var error := worker.start(_compile.bind(builder))
+		var error := worker.start(_compile.bind("watch"))
 		if error != OK:
 			_show_errors(error_string(error))
 
@@ -229,11 +231,10 @@ func _build() -> bool:
 	if worker.is_started():
 		worker.wait_to_finish()
 	due = 0
-	sources = _scan()
+	sources = _scan() if is_processing() else {}
 	_clear_errors()
-	var output := []
-	var status := OS.execute("ruby", [builder, "editor"], output, true)
-	if status != 0:
-		_show_errors("\n".join(output))
+	var result := _compile("editor")
+	if result.status != 0:
+		_show_errors(result.output)
 		return false
 	return true

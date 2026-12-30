@@ -47,7 +47,7 @@ class MacExportCheck
     config = @addon / "plugin.cfg"
     original = config.read
     FileUtils.cp("tests/standalone/editor.gd", @addon)
-    config.write(original.gsub("plugin.gd", "editor.gd"))
+    config.write(original.gsub("development.gd", "editor.gd"))
     godot("--editor", "--fixed-fps", "60", "--quit-after", "1800")
     config.write(original)
     (@addon / "editor.gd").unlink
@@ -89,7 +89,7 @@ class MacExportCheck
     end
     pack = contents.glob("Resources/*.pck").first.binread
     assert(pack.include?("# AOT"))
-    ["class PlatformPlayer", "class Coin", "plugin.gd", "check_platformer.gd"].each { assert(!pack.include?(it), it) }
+    ["class PlatformPlayer", "class Coin", "development.gd", "plugin.gd", "check_platformer.gd"].each { assert(!pack.include?(it), it) }
     puts format("%s: %.2f MiB", app.basename, contents.glob("**/*").select(&:file?).sum(&:size).fdiv(2 ** 20))
   end
 

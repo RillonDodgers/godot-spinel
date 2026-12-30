@@ -126,7 +126,7 @@ temporary_project do |root|
   addon = project / "addons/godot_spinel"
   FileUtils.cp(%w[tests/reload/observe.gd tests/reload/editor.gd], addon)
   config = addon / "plugin.cfg"
-  config.write(config.read.gsub("plugin.gd", "editor.gd"))
+  config.write(config.read.gsub("development.gd", "editor.gd"))
   (project / "project.godot").open("a") do |file|
     file.puts <<~CONFIG
 

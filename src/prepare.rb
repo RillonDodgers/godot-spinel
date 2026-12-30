@@ -74,6 +74,19 @@ module Spinel
     files
   end
 
+  VERSION = "0.1.0-preview.1"
+
+  def manifest(host)
+    {
+      version: VERSION, platform: "#{host}-x86_64", godot: "4.8-stable",
+      ruby: "4.1.0", spinel: "2026.12.22.1", profile: profile,
+      game_abi: Integer(File.read("src/scripts.h")[/GAME_ABI = (\d+)/, 1]),
+      fingerprint: File.read("build/fingerprint.h")[/[a-f0-9]{64}/],
+      gcc: Open3.capture2("gcc", "-dumpfullversion").first.strip,
+      sdk: Digest::SHA256.hexdigest(sdk_files(host).values.map { Digest::SHA256.file(it).hexdigest }.join),
+    }
+  end
+
   def install_sdk(host, sdk)
     if host == "linux"
       # Upstream make install omits sp_gc.c and the PIC archive.
@@ -87,6 +100,7 @@ module Spinel
       FileUtils.mkdir_p(File.dirname(dest))
       FileUtils.cp(source, dest) unless File.file?(dest) && FileUtils.compare_file(source, dest)
     end
+    update("#{sdk}/manifest.json", JSON.pretty_generate(manifest(host)) + "\n")
   end
 
   def apple_game(target, mode)

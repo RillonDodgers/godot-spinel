@@ -1,5 +1,5 @@
 @tool
-extends "res://addons/godot_spinel/plugin.gd"
+extends "res://addons/godot_spinel/development.gd"
 
 func _ready() -> void:
     run.call_deferred()
