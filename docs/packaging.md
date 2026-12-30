@@ -1,109 +1,60 @@
-# Windows addon packaging proposal
+# Editor addon packaging
 
-The first milestone is a ZIP someone can extract into an unrelated Godot 4.8 stable project on Windows x64. They enable Spinel Build, restart the editor once, attach a Ruby script, press F5, change a value and press F5 again. The second run must show the edit with the editor still open.
+[Installation guide](addon.md) · [GitHub Releases](https://github.com/RillonDodgers/godot-spinel/releases) · [Build architecture](architecture.md)
 
-## What users install
+The preview targets Godot 4.8 stable with Ruby 4.1.0 and Spinel 2026.12.22.1. Each ZIP contains a single host bridge. All three packages support editor Play. Export templates have no matching library. Spinel Build emits an explicit warning during export.
 
-- Godot 4.8 stable for Windows x64.
-- mise and the [Spinel mise plugin](https://github.com/RillonDodgers/mise-spinel), added with `mise plugins install spinel https://github.com/RillonDodgers/mise-spinel.git`.
-- MSYS2 with the UCRT64 packages listed in the plugin README.
-- Ruby 4.1.0 and Spinel 2026.12.22.1, installed through mise before opening Godot.
+| Host | Bridge under `addons/godot_spinel/bin/` | Gameplay in `.godot/spinel/` | Save during Play |
+| --- | --- | --- | --- |
+| Windows x86_64 | `windows-x86_64/libspinel.dll` | `libgame.dll` | Press F5 again |
+| Linux x86_64 | `linux-x86_64/libspinel.so` | `libgame.so` | Debugger scene restart |
+| macOS arm64 | `macos-arm64/libspinel.dylib` | `libgame.dylib` | Debugger scene restart |
 
-The plugin builds the Spinel runtime locally and adds UCRT64 GCC to PATH under `mise exec`. Only maintainers need uv, SCons, Rufo and clang-format.
+## 1. Native boundary
 
-## How the current build works
+Godot loads the bridge and registers Ruby in the editor. The game process alone loads gameplay. On Windows, [the loader](../src/ruby.cpp) uses an absolute path with `LoadLibraryExW` and looks up `spinel_game`. MinGW can use a local thunk in a static initializer even with `dllimport`. [The module](../src/module.cpp) obtains the address of `gs_current_id` from a non-inlined helper. The bridge checks that address, GameAPI version 3 and the binding fingerprint before initialization.
 
-- [The editor plugin](../demo/addons/godot_spinel/plugin.gd) invokes Ruby before Play. It also watches files during play. Those are independent operations.
-- [The build driver](../build.rb) dumps the engine API, builds godot-cpp and prepares a binding profile. [The generator](../src/generate.rb) selects wrappers, reads project scripts and writes a dispatch table, Inspector metadata and a Ruby entry point.
-- [The native builder](../src/build_native.rb) runs Spinel to generate C, compiles it and links the runtime. Windows currently combines gameplay and the language bridge in one DLL. Linux and macOS already load a separate gameplay library.
-- [The bridge](../src/ruby.cpp) registers Ruby with Godot, exposes engine calls and forwards callbacks to gameplay. [GameAPI](../src/scripts.h) defines the interface. The editor can read script declarations without initializing the game.
-- On Windows the editor loads a hidden copy named `~libspinel.dll`. A build can replace the original while the editor is open. A running game locks the original. Saving Ruby during play still triggers the watcher, which calls the unsupported Windows watch mode and reports a build error.
+The [native builder](../src/build_native.rb) stages each link. On Windows it retires the previous DLL under a unique sibling name, restores it if installation fails and retries removal after the old process exits. Godot can enable processing after `_enter_tree`. The plugin defers disabling the Windows watcher and guards the callback directly. A running game keeps its loaded code until F5 starts another process.
 
-## Proposed package boundary
+## 2. Maintainer and project builds
 
-Start with the existing default 2D profile. Publish the supported classes and methods with each release. Changing the profile requires rebuilding the bridge and matching metadata together.
+Run the [source build prerequisites](../README.md#first-build-on-apple-silicon-or-linux-x86-64) or [Windows setup](../README.md#run-the-demo-on-windows-x64) on each native host. Use separate checkouts, dependency installations and caches. On WSL keep the Linux checkout under the Linux home directory. Only the final ZIPs and checksums are portable release files.
 
-| Produced by maintainers | Produced locally for each project |
-| --- | --- |
-| Editor plugin, GDExtension descriptor, prebuilt bridge DLL and MinGW import library | Script inventory, Inspector values, selected wrappers and dispatch code |
-| Binding index, reserved names, compiler RBS, public RBS and Ruby support code | Generated C, object files and gameplay DLL |
-| Project build driver, native support sources and headers, version manifest, README and notices | Build lock, diagnostics and incremental cache |
+[Preparation](../src/prepare.rb) generates the default 2D profile, export rules and bridge. Changing the profile requires matching bridge and metadata. The [packager](../tools/package.rb) stages an explicit list under `addons/godot_spinel/`.
 
-Use the installed Spinel runtime. Keep godot-cpp, SCons, the full API dump, formatting tools and example scenes out of the consumer build. Ship no compiled project scripts.
+- `plugin.gd`, `plugin.cfg` and `spinel.gdextension` include both UID sidecars. The descriptor selects one editor architecture and bounds compatibility to 4.8.
+- `sdk/.gdignore` hides the driver, manifest, native inputs, Ruby support and bindings from Godot. The descriptor remains visible.
+- `sdk/bindings/` includes the wrapper index, reserved names by script base, fingerprint header, compiler RBS and public RBS. The public RBS lists the supported classes and methods.
+- `sdk/native/` includes gameplay sources and headers. Windows uses the installed Spinel runtime and `libspinel.dll.a`. Unix builds use installed headers. Spinel's Unix `make install` omits both `libspinel_rt_pic.a` and `sp_gc.c`, so maintainers build and include the PIC archive and collector object from the pinned source. This keeps the full source tree and make out of F5.
+- `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md` travel with the addon. Windows packaging appends the MSYS2 GCC and runtime notices.
 
-Proposed ZIP contents
+The SDK contains no project scripts, godot-cpp checkout, full API dump, SCons or formatters. It scans the explicit project root, skipping hidden directories and top-level addons. Windows and Linux use this SDK in the repository demo. The Mac development plugin retains its source-based export path and sibling dylibs. The Mac ZIP uses a separate bridge with a cache-relative install name and omits the export implementation.
 
-```text
-addons/godot_spinel/
-  plugin.cfg
-  plugin.gd
-  spinel.gdextension
-  bin/windows-x86_64/libspinel.dll
-  sdk/
-    .gdignore
-    manifest.json
-    build.rb
-    bindings/
-    native/libspinel.dll.a
-    ruby/
-  README.md
-  LICENSE
-  THIRD_PARTY_NOTICES.md
-```
+## 3. Editor setup and cache
 
-Preserve Godot UID sidecars. Keep the descriptor visible to Godot. Use a package-specific descriptor and plugin configuration. Map only `windows.editor.x86_64` to `res://addons/godot_spinel/bin/windows-x86_64/libspinel.dll`. Set `compatibility_minimum` and `compatibility_maximum` to `4.8`. F5 uses the editor binary. Export templates have no matching library and may only show a warning. Omit the macOS export hook and explicitly report Windows exports as unsupported.
+[Spinel Build](../demo/addons/godot_spinel/plugin.gd) resolves mise on PATH or via **Editor Settings → Spinel → Build → Mise Path**. It checks both versions with `mise where` and runs from the SDK directory with offline mode and automatic installation disabled. To diagnose a build, run the following in the installed `sdk/` directory with the project path substituted.
 
-Put the import library in `sdk/native/libspinel.dll.a` under the addon. Keep disposable outputs in the project's `.godot/spinel/` directory, including `libgame.dll`.
-
-The manifest pins Godot 4.8 stable, Spinel 2026.12.22.1, Ruby 4.1.0, the binding profile, the GameAPI version and a binding fingerprint. Record the release GCC version for diagnostics. Include the local GCC version and manifest in the cache key. A compiler update invalidates cached outputs and allows a fresh build.
-
-## Implementation order
-
-### 1. Prove the Windows DLL boundary
-
-Keep the working build available while testing the split. Generate a MinGW import library from the bridge's existing `gs_*` exports. Export `spinel_game` with `__declspec(dllexport)` in [module.cpp](../src/module.cpp).
-
-Import `gs_current_id` with `__declspec(dllimport)` and obtain its address at runtime. In a two-DLL test with UCRT64 GCC 16.2.0, the static table initializer still pointed to a local thunk with `dllimport` alone. A non-inlined helper returning the imported function address matched the bridge export at both `-O0` and `-O2`. Retain the identity check and repeat the test with the real bridge.
-
-Add a Windows branch to `load_game` using `LoadLibraryExW` and `GetProcAddress`. Load gameplay by absolute path only in the game process. Loading it in the editor could pull in a second bridge alongside the hidden copy. Disable the Windows Play watcher and omit in-process reload paths.
-
-Stage each successful build before replacing the gameplay DLL. The previous game may still be exiting when F5 starts a build. If the DLL is locked, rename it to a unique sibling and install the replacement. Restore the previous file on failure and clean up retired files once unlocked. A scratch test confirmed the old DLL remained callable after replacement. Test startup, shutdown, repeated F5 runs and F5 during play in Godot.
-
-### 2. Separate release generation from project builds
-
-Generate bindings and export validation rules once per profile. Ship script base classes and reserved names as data so project builds can skip the binding generator. Add the binding fingerprint to `GameAPI`, increment `GAME_ABI` and check both before gameplay initialization.
-
-Pass project, SDK and cache roots explicitly. Replace demo-relative globs, generated requires, error links and plugin paths. Update the gameplay path and the “Run mise run build” diagnostic in `src/ruby.cpp`. Exclude addons and hidden directories. Handle empty projects without an existing gameplay DLL. Keep the repository tasks as development entry points.
-
-Run the regression suite on macOS or Linux after the refactor. Its [project helper](../tools/project.rb) depends on symlinks and lacks a supported Windows setup.
-
-### 3. Make setup predictable
-
-Resolve mise from the GUI environment or a configured absolute path. Check both pinned tools are installed before invoking them. Set `MISE_EXEC_AUTO_INSTALL=0` for editor builds so F5 never starts a lengthy installation. Run from the packaged SDK directory with an explicit project root.
-
-```text
-mise exec ruby@4.1.0 spinel@2026.12.22.1 -- ruby build.rb
+```sh
+mise where ruby@4.1.0
 mise where spinel@2026.12.22.1
+mise exec ruby@4.1.0 spinel@2026.12.22.1 -- ruby build.rb "/absolute/path/to/project" editor
 ```
 
-Use the versioned lookup for the runtime. Check the runtime files, GCC and G++ in the resolved environment. Name missing prerequisites in the editor. Avoid any dependency on the repository's `mise.toml`. Block Play on compilation failure and retain the previous good build.
+The [SDK driver](../src/sdk.rb) verifies the running Ruby, compiler version, runtime files and C/C++ compilers. The manifest records the platform, version pins, profile, ABI, fingerprint, SDK digest and release compiler. The project cache key includes the manifest, local compilers and runtime location. A changed key invalidates intermediate files while preserving the last good library. A failed build blocks Play. The project lock, generated entry, wrappers, script table, generated C and compiled objects stay in the disposable cache.
 
-### 4. Produce and test the ZIP
+## 4. Verify an installation
 
-Add `package` and `test-package` mise tasks. Stage from an explicit file list, write version metadata and checksums, then extract into a temporary project outside this checkout. Test without access to the source checkout or dependency downloads. Verify the actual Ruby and Spinel versions with conflicting global mise defaults. Remove a pinned tool in an isolated test environment and confirm F5 reports it without installing anything.
+Run `mise run test-package`. It builds the native ZIP and checksum, then runs [the package checks](../tests/package.rb) outside the checkout. Windows requires system tar. Unix requires zip and unzip. The separate `mise run test` suite uses Unix symlinks and checks optional profiles, generated signatures, gameplay, swapping and reload.
 
-Launch Godot from the desktop. Check Attach Script before and after the first restart. The restart requirement remains provisional until tested with the ZIP. Verify F5, including a second launch during play. Test paths with spaces and non-ASCII characters, a nested Ruby helper, an Inspector override, compiler error recovery and two projects with different scripts. Verify export warnings and run the platformer against the same package.
+The package checks cover a blank project, the Attach Script language selector before and after reopening, offline pins with conflicting defaults, a missing tool in an isolated data directory, a Unicode project path with spaces, nested helpers, Inspector overrides, two Play sessions, failure recovery, upgrade and cache deletion, export warnings and the platformer. The bridge hash must stay fixed. Godot 4.8 offered Ruby on first launch in the clean Windows and Linux tests. If an already open project has not discovered the extension, allow one editor restart.
 
-### 5. Publish a preview
+For a desktop release check, extract into an unrelated project, enable Spinel Build, attach a Ruby script, press F5, edit a value and press F5 during play. Verify the new value and unchanged bridge hash. Test from a desktop session without a developer shell. On Apple hardware also verify the downloaded ZIP with Gatekeeper, test scene reload and check the development export with the macOS template. Signing and notarization of distributed binaries and iOS device validation are separate checks.
 
-Choose a public release location. Assets hosted only in the private repository require access. Establish licenses for this project and the Spinel mise plugin with their rights holders. Include notices for godot-cpp and the statically linked GCC runtime libraries. Publish the tested ZIP and checksum with a version tag. Add Godot Asset Store distribution after the installation test passes. Track Windows exports, live reload and additional operating systems separately.
+## 5. Release
 
-## Release criteria
+Set `Spinel::VERSION` in [prepare.rb](../src/prepare.rb) and push a matching version tag such as `v0.1.0-preview.1`. The [release workflow](../.github/workflows/release.yml) runs only for version tags. It builds on native Windows, Ubuntu and Apple Silicon runners. Each runner exercises its own extracted ZIP. Only after all three pass does the publishing job verify the three checksums and attach all six files to the public GitHub release. A hyphenated version creates a prerelease. Keep ordinary commits and branches free of release triggers.
 
-- A blank project opens with only the documented prerequisites and no missing-library errors. Ruby appears in Attach Script after one editor restart.
-- Pressing F5 while the game is running builds and starts the new version. The bridge checksum stays constant.
-- A missing tool gives an actionable message without triggering an install.
-- Deleting the cache and upgrading the addon both allow a clean rebuild. No platformer resources or machine-specific paths are required.
+For a Godot Asset Store submission use the tested version, the installation guide and the MIT and third-party notices. Confirm the publisher account and review the store's package requirements before submitting. Track standalone exports, Windows live reload and additional architectures [separately](roadmap.md#later-work).
 
 ## Distribution references
 

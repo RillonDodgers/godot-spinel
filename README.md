@@ -1,14 +1,14 @@
 # Ruby scripts for Godot 4.8
 
-Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ruby to C and the build produces native code before Play and during export. Generated bindings let gameplay scripts call Godot without writing C glue for each script.
+Attach a Ruby script to a Godot node, edit it and press Play. Spinel compiles Ruby to C and the build produces native code before Play. The Apple Silicon source build also compiles gameplay during export. Generated bindings let gameplay scripts call Godot without writing C glue for each script.
 
 [Build](#first-build-on-apple-silicon-or-linux-x86-64) · [Attach a script](#attach-a-script) · [Binding coverage](#binding-coverage) · [Tests](#run-the-tests) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md)
 
 ## Install the editor addon
 
-Follow the [Windows and Linux installation guide](docs/addon.md). Maintainers can run `mise run package` on each native x86_64 host to produce a ZIP and SHA-256 file under `build/`. Windows uses the system tar and Linux uses zip. See [packaging and verification](docs/packaging.md).
+Choose a ZIP for Windows x86_64, Linux x86_64 or macOS arm64 from [GitHub Releases](https://github.com/RillonDodgers/godot-spinel/releases) and follow the [installation guide](docs/addon.md). The addon supports editor Play only. See [packaging and verification](docs/packaging.md).
 
-## Editor setup on Windows and Linux
+## Editor setup
 
 Install the pinned Ruby and Spinel tools before opening Godot. Spinel Build resolves `mise` on the editor's PATH. If the desktop session has a different PATH, set **Editor Settings → Spinel → Build → Mise Path** to the absolute executable path. Play checks the pins offline and reports missing tools in the Spinel Build panel. After changing a compiler, the next build refreshes the project cache.
 
@@ -40,13 +40,15 @@ Both Play and the editor build automatically. Use `mise tasks` to list the comma
 | --- | --- |
 | `mise run build` | Compile optimized gameplay and the editor bridge |
 | `mise run play` | Build and run the platformer |
-| `mise run editor` | Build and open Godot with automatic reload on F5 |
-| `mise run test` | Run the [regression suite](#run-the-tests) |
+| `mise run editor` | Build and open Godot with the Play hook enabled |
+| `mise run package` | Build the native editor ZIP and checksum in `build/` |
+| `mise run test-package` | Build and test the extracted ZIP in temporary projects |
+| `mise run test` | Run the [Unix regression suite](#run-the-tests) |
 | `mise run benchmark` | Compare standalone games on Apple Silicon |
 | `mise run coverage` | Write the binding report to `build/coverage.txt` |
 | `mise run export` | Build and verify `build/Platformer.app` on Apple Silicon |
 | `mise run ios` | Export the [Spinel Pulse iPhone example](docs/ios.md) to Xcode on Apple Silicon |
-| `mise run clean` | Remove generated code, objects and libraries. Keep dependencies, SDKs, results and exported apps |
+| `mise run clean` | Remove generated code, objects and libraries. Keep dependencies, measurements and exported apps |
 
 ## Try the demos
 
@@ -79,7 +81,9 @@ This preset uses local ad-hoc signing via Apple’s `codesign` with library vali
 
 ## Edit and play
 
-Press **F5**. The plugin builds saved Ruby scripts before starting the game. While playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
+Press **F5**. The plugin builds saved Ruby scripts before starting the game. On Windows, save an edit and press F5 again to start a new process.
+
+On Linux and macOS, while playing, change the default speed in `demo/platform_player.rb` from `360.0` to `600.0` and save in Godot or an external editor. Keep moving while Spinel compiles. On success the current scene restarts in the same game process. Position, score and Ruby instance state reset. Saved scene overrides still take precedence over changed defaults.
 
 Rapid saves are grouped. If you save during a build, the plugin discards the outdated result and builds the latest files. The Output panel reports builds and module generations. On a compiler error, **Spinel Build** shows the compiler output. Click the first recognized Ruby file and line to jump to it. The running scene keeps going and the previous library stays intact. Fix the error and save to retry automatically. If the initial build fails, fix it and press Play again.
 
@@ -226,7 +230,7 @@ After the first build and macOS template setup, run `mise run benchmark`. It exp
 
 ## Run the tests
 
-The suite uses Minitest and the `rbs` gem and CLI. If needed, run `mise exec -- gem install minitest rbs`. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
+Run `mise run test-package` on any supported host. Use Linux or Apple Silicon for the full suite because its project helper creates symlinks. The suite uses Minitest and the `rbs` gem and CLI. If needed, run `mise exec -- gem install minitest rbs`. Leave demo scenes at their checked-in defaults and run `mise run test`. The suite stops on failure. It covers generation, Ruby signatures, Inspector overrides, build caching, automatic reload, module swaps, optional bindings and gameplay. Movement and platformer checks run at 30, 60 and 120 FPS.
 
 Use `mise run test --display` to include the mouse mode check on a native display. The standalone export check runs on Apple Silicon when the Godot 4.8 macOS template is installed and requires an English editor UI. The runner reports skipped checks. See [test isolation](docs/architecture.md#test-isolation) for fixture and cache handling.
 

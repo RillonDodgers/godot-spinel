@@ -12,7 +12,7 @@ The repository driver prepares the bridge, bindings and SDK under a maintainer l
 
 ## Gameplay module replacement
 
-Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. The editor reads Ruby declarations without loading gameplay. Windows and Linux bridges live in `addons/godot_spinel/bin/<platform>/` and load `.godot/spinel/libgame.dll` or `libgame.so` in the game process. Both dylibs live in `demo/addons/godot_spinel/` on macOS. The bridge checks GameAPI v3, the binding fingerprint and the address of `gs_current_id` before initializing gameplay. Run `mise run build` and restart the editor once when upgrading the bridge.
+Godot loads `libspinel`, the permanent language and bindings bridge. It loads `libgame` at runtime for the compiled Ruby code, script table and private Spinel kernel. The editor reads Ruby declarations without loading gameplay. Packaged bridges live in `addons/godot_spinel/bin/<platform>/` and load gameplay from `.godot/spinel/`. The Apple Silicon development build retains sibling dylibs in `demo/addons/godot_spinel/`. The bridge checks GameAPI v3, the binding fingerprint and the address of `gs_current_id` before initializing gameplay. Run `mise run build` and restart the editor once when upgrading the bridge.
 
 The replacement test in `mise run test` builds two versions in a temporary project and runs one Godot process. The test alternates the player’s horizontal velocity between 360 and 800 pixels per second over 42 swaps, reusing the same PackedScene. It also checks an incompatible module, signal connections, pickups and forced GC.
 
@@ -52,7 +52,7 @@ The entry point imports `compiled.rb`. This file keeps class declarations, value
 
 An unchanged build checks script paths and contents before parsing. `scripts.sha256` marks successful generation for the current binding metadata. The separate `ruby-sources.sha256` changes only with project sources, so reformatting identical bindings leaves the compiler cache valid.
 
-The build caches bindings, native objects and a macOS precompiled header. Independent native work overlaps Ruby compilation. Both links finish before publication, then each library is replaced atomically. Gameplay edits only relink `libgame`.
+The build caches bindings, native objects and a macOS precompiled header. Independent native work overlaps Ruby compilation. The maintainer build links the bridge first. The SDK stages gameplay and checks the script revision before publishing. Unix uses an atomic rename. Windows moves the previous DLL aside, restores it on failure and retries cleanup on subsequent builds.
 
 ## Script instances and signals
 
@@ -66,9 +66,9 @@ Node and Control arguments are resolved through ObjectDB. Ruby checks non-null a
 
 ## Reload during Play
 
-The editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker runs `ruby build.rb watch`. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
+On Unix, the editor plugin in `demo/addons/godot_spinel/plugin.gd` polls Ruby content hashes every 40 ms and debounces saves for 75 ms. One worker invokes the driver in watch mode. The editor rechecks sources before accepting results and coalesces pending saves. Stop discards outstanding results. A new Play or plugin shutdown joins the worker.
 
-Editor and CLI builds share a lock. `src/build_native.rb` compares paths and change times across generation and compilation. Concurrent edits invalidate Spinel’s cache and return status 75 for a retry. Watch builds refuse a stale bridge, link a fresh file and return the installed module’s SHA-256.
+Editor and CLI builds share a lock. `src/build_native.rb` compares paths and change times across generation and compilation. Concurrent edits invalidate Spinel’s cache and return status 75 for a retry. Watch builds link a fresh file and return the installed module’s SHA-256.
 
 The editor sends `spinel:reload` through the debugger. `RubyLanguage::_frame` pins the library with a temporary hard link and verifies the digest before unloading the scene. It keeps the PackedScene and requests scene recreation with the accepted module. Compilation failures leave the scene running. A rejected load recreates the scene with the previous module.
 
@@ -82,7 +82,7 @@ The bridge owns cached callback names from scene initialization through shutdown
 
 ## macOS export
 
-The export plugin runs `ruby build.rb release` synchronously. Release builds omit debugger capture and module replacement. Export all resources so dynamically loaded PackedScenes remain available.
+The repository-only export plugin in `development.gd` runs `ruby build.rb release` synchronously. Release builds omit debugger capture and module replacement. Export all resources so dynamically loaded PackedScenes remain available.
 
 In Godot 4.8, the export callback returns void. Reporting an error alone leaves the export running. On build failure the plugin temporarily selects an impossible template path under `project.godot` and restores the original option in `_export_end`. The exporter tries to open the template before clearing the destination. Recheck this ordering when upgrading Godot and run `mise run test`.
 

@@ -45,6 +45,8 @@ Build a small Ruby scene that draws a path, visits child nodes and exchanges str
 - Extend object lifetimes, resource loading and signal arguments.
 - Add 3D math and gameplay bindings.
 - Broaden Spinel signature imports and improve Ruby debugging and editor tooling.
-- Verify Linux builds and expand export support.
+- Add Windows and Linux export templates separately from editor packages.
+- Investigate safe Windows live reload and module teardown.
+- Verify macOS distribution signing, notarization and additional host architectures.
 - Profile vector allocation, signal fan-out and rendered frame pacing.
 - Keep live instance migration deferred.
