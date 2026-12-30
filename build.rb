@@ -96,8 +96,8 @@ module Spinel
     if RUBY_PLATFORM.include?("darwin") && arch == "arm64"
       host, library = "macos", "libgame.dylib"
     elsif Gem.win_platform? && arch == "x64" && !release
-      abort "Windows gameplay is linked into the bridge. Restart the demo to rebuild." if mode == "watch"
-      host, arch, library = "windows", "x86_64", "libspinel.dll"
+      abort "Windows live reload is unavailable. Press Play to rebuild." if mode == "watch"
+      host, arch, library = "windows", "x86_64", "libgame.dll"
     elsif RUBY_PLATFORM.include?("linux") && arch == "x86_64" && !release
       host, library = "linux", "libgame.so"
     else

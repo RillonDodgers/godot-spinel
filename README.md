@@ -13,7 +13,7 @@ mise install
 mise run play
 ```
 
-The Windows build uses the runtime bundled with Spinel and links gameplay into `libspinel.dll`. Close the game and editor before rebuilding. Run `mise run play` again after editing Ruby scripts. Live reload is unavailable on Windows.
+The Windows build uses the installed Spinel runtime. Run `mise run editor` and press F5 after editing Ruby scripts. Gameplay builds separately from the bridge. Live reload is unavailable on Windows.
 
 ## First build on Apple Silicon or Linux x86-64
 

@@ -75,6 +75,7 @@ func _export_result(output: String) -> void:
 		_show_errors(output)
 
 func _enter_tree() -> void:
+	set_process(OS.get_name() != "Windows")
 	exporter.build_finished.connect(_export_result)
 	add_export_plugin(exporter)
 	add_debugger_plugin(debugger_plugin)

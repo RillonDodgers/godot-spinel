@@ -1,5 +1,5 @@
 #include "scripts.h"
-#ifndef SPINEL_STATIC_GAME
+#if !defined(SPINEL_STATIC_GAME) && !defined(_WIN32)
 #include <dlfcn.h>
 #endif
 #include <signal.h>
@@ -35,6 +35,12 @@ using namespace godot;
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/classes/packed_scene.hpp>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef ERROR
+#undef OK
+#endif
 
 
 static thread_local Object *current;
@@ -185,7 +191,13 @@ static thread_local struct Instance *active_instance = nullptr;
 // A module owns its Spinel kernel, GC roots, dispatch code and script table.
 // Keep its handle alive for every attachment, including nested notifications.
 #ifndef SPINEL_STATIC_GAME
+#ifdef _WIN32
+static HMODULE game_handle = nullptr;
+static void close_game(HMODULE handle) { FreeLibrary(handle); }
+#else
 static void *game_handle = nullptr;
+static void close_game(void *handle) { dlclose(handle); }
+#endif
 #endif
 static const GameAPI *game = nullptr;
 static unsigned live_instances = 0;
@@ -239,8 +251,13 @@ static Error load_game(const char *prepared = nullptr) {
 #endif
     switching = true;
 #ifdef SPINEL_STATIC_GAME
-    // The bridge and gameplay share one binary on Windows and iOS.
     const GameAPI *next = spinel_game();
+#elif defined(_WIN32)
+    String path = ProjectSettings::get_singleton()->globalize_path("res://addons/godot_spinel/libgame.dll");
+    auto candidate = LoadLibraryExW(path.wide_string().get_data(), nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    auto query = candidate ? reinterpret_cast<const GameAPI *(*)()>(GetProcAddress(candidate, "spinel_game")) : nullptr;
+    const GameAPI *next = query ? query() : nullptr;
 #else
     dlerror();
 #ifndef SPINEL_STANDALONE
@@ -262,7 +279,7 @@ static Error load_game(const char *prepared = nullptr) {
     Error result = OK;
     if (valid) {
 #ifndef SPINEL_STATIC_GAME
-        void *previous = game_handle;
+        auto previous = game_handle;
         game_handle = candidate;
 #endif
         game = next;
@@ -271,12 +288,16 @@ static Error load_game(const char *prepared = nullptr) {
     } else {
         result = ERR_INVALID_DATA;
 #else
-        if (previous) dlclose(previous);
+        if (previous) close_game(previous);
     } else if (candidate || next) {
-        if (candidate) dlclose(candidate);
+        if (candidate) close_game(candidate);
         result = ERR_INVALID_DATA;
     } else {
+#ifdef _WIN32
+        WARN_PRINT(path + " failed to load. Windows error " + String::num_int64(GetLastError()));
+#else
         if (const char *error = dlerror()) WARN_PRINT(String::utf8(error));
+#endif
         result = ERR_CANT_OPEN;
 #endif
     }
@@ -1039,7 +1060,7 @@ static void stop(ModuleInitializationLevel level) {
 #ifndef SPINEL_STATIC_GAME
     if (game_handle && !live_instances) {
         game = nullptr;
-        dlclose(game_handle);
+        close_game(game_handle);
         game_handle = nullptr;
     }
 #endif

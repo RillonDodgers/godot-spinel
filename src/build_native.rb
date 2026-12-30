@@ -106,7 +106,7 @@ module Spinel
 
     def native_units
       defines = @exporting ? %w[-DSPINEL_STANDALONE] : %w[-DDEBUG_ENABLED -DDEBUG_METHODS_ENABLED]
-      defines += %w[-DSPINEL_STANDALONE -DSPINEL_STATIC_GAME] if WINDOWS
+      defines << "-DSPINEL_STANDALONE" if WINDOWS
       [
         CompileUnit.new(@collector, "src/module_gc.c", cc + %W[-O2 -ffp-contract=off -fPIC -I#{RUNTIME} -I#{RUNTIME}/regexp -I#{RUNTIME}/regexp/shim], "#{RUNTIME}/sp_gc.c", RUNTIME_ARCHIVE),
         CompileUnit.new(bridge, "src/ruby.cpp", cxx + BRIDGE_FLAGS + defines, "src/scripts.h", "build/bindings.inc", "build/export_rules.inc", @archive),
@@ -156,16 +156,9 @@ module Spinel
     end
 
     def link
-      if WINDOWS
-        if Spinel.stale?(@target, bridge, @archive, *game_objects) || !File.exist?(@last_mode) || File.read(@last_mode) != @mode
-          library = "build/libspinel.dll"
-          system(*cxx, "-shared", "-static", bridge, *game_objects, @archive, "-lws2_32", "-lbcrypt", "-o", library, exception: true)
-          File.rename(library, @target)
-          File.write(@last_mode, @mode)
-        end
-        return
-      end
-      rebuild_host = Spinel.stale?(@host, bridge, @archive)
+      retired = @target + ".retired-"
+      Dir.glob(retired + "*").each { FileUtils.rm_f(it) } if WINDOWS
+      rebuild_host = Spinel.stale?(@host, bridge, @archive) || (WINDOWS && !File.exist?("build/libspinel.dll.a"))
       if @watch
         check_revision
         abort "Spinel bridge changed. Rebuild and restart Godot." if rebuild_host
@@ -175,18 +168,36 @@ module Spinel
       # Stage both links before replacing either installed library.
       started = Spinel.clock
       dependency = rebuild_host ? link_host : @host
-      library = link_game(dependency)
+      library = link_game(WINDOWS ? "build/libspinel.dll.a" : dependency)
       warm_library(library) if @watch && @mac
       check_revision
       File.rename(dependency, @host) if rebuild_host
-      File.rename(library, @target)
+      install_game(library, retired)
       File.write(@last_mode, @mode)
       Spinel.elapsed("Link", started)
+    end
+
+    def install_game(library, retired)
+      # Windows permits renaming a mapped DLL but denies overwriting it.
+      previous = retired + "#{Process.pid}-#{Process.clock_gettime(Process::CLOCK_MONOTONIC, :nanosecond)}"
+      moved = WINDOWS && File.exist?(@target)
+      File.rename(@target, previous) if moved
+      begin
+        File.rename(library, @target)
+      rescue SystemCallError
+        File.rename(previous, @target) if moved
+        raise
+      end
+      FileUtils.rm_f(previous) if moved
     end
 
     def link_host
       name = File.basename(@host)
       library = "build/#{name}"
+      if WINDOWS
+        system(*cxx, "-shared", "-static", bridge, @archive, "-Wl,--out-implib,build/libspinel.dll.a", "-o", library, exception: true)
+        return library
+      end
       flags = @mac ? ["-install_name", "@loader_path/" + name] : ["-Wl,-soname," + name, "-ldl"]
       system(*linker, bridge, @archive, *flags, "-o", library, exception: true)
       library
@@ -195,6 +206,10 @@ module Spinel
     def link_game(dependency)
       name = File.basename(@target)
       library = "build/#{name}"
+      if WINDOWS
+        system(*cxx, "-shared", "-static", *game_objects, dependency, "-lws2_32", "-lbcrypt", "-o", library, exception: true)
+        return library
+      end
       flags = @mac ? %w[-Wl,-dead_strip -Wl,-exported_symbol,_spinel_game] : %w[-Wl,--version-script=src/game.map -Wl,-rpath,$ORIGIN]
       flags.push("-install_name", "@loader_path/" + name) if @exporting
       system(*linker, *game_objects, dependency, *flags, "-lm", "-o", library, exception: true)
