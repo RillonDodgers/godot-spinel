@@ -31,35 +31,35 @@ Dir.mktmpdir do |directory|
   ["7", '"bad"'].each do |value|
     probe(directory, "build/spinel.rbs", <<~SOURCE, value != "7")
       module Godot
-  class CanvasItem
-    def get_z_index
-      #{value}
-    end
-  end
-end
-puts Godot::CanvasItem.new.get_z_index
+        class CanvasItem
+          def get_z_index
+            #{value}
+          end
+        end
+      end
+      puts Godot::CanvasItem.new.get_z_index
     SOURCE
   end
   # Spinel checks block returns but drops an unknown class.
   probe(directory, signatures, <<~SOURCE, true)
     module Godot
-  class BlockSignal
-    def connect(&block)
-      1
+      class BlockSignal
+        def connect(&block)
+          1
+        end
+      end
     end
-  end
-end
-puts Godot::BlockSignal.new.connect { 1 }
+    puts Godot::BlockSignal.new.connect { 1 }
   SOURCE
   lookup = <<~SOURCE
     module Godot
-  class Node
-    def get_label(path)
-      1
+      class Node
+        def get_label(path)
+          1
+        end
+      end
     end
-  end
-end
-puts Godot::Node.new.get_label("x")
+    puts Godot::Node.new.get_label("x")
   SOURCE
   probe(directory, signatures, lookup, false)
   probe(directory, signatures, "module Godot; class Label; end; end\n" + lookup, true)
