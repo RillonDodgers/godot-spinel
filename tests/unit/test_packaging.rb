@@ -71,7 +71,8 @@ class PackagingTest < Minitest::Test
   def test_windows_appends_compiler_and_runtime_notices
     with_staged_addon(WINDOWS) do |dir|
       notices = File.read("#{dir}/THIRD_PARTY_NOTICES.md")
-      LICENSES.each { |name| assert_includes notices, "share/licenses/#{name}" }
+      assert notices.start_with?(File.read("THIRD_PARTY_NOTICES.md"))
+      LICENSES.each { assert_includes notices, "share/licenses/#{it}" }
     end
   end
 
@@ -131,7 +132,7 @@ class PackagingTest < Minitest::Test
 
   def install_windows_licenses
     write_file("bin/gcc.exe")
-    LICENSES.each { |name| write_file("share/licenses/#{name}") }
+    LICENSES.each { write_file("share/licenses/#{it}") }
     ENV["PATH"] = File.expand_path("bin")
   end
 

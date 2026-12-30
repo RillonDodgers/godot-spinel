@@ -19,6 +19,10 @@ module Build
     RELEASE = Variant.new("build/ruby-release.o", %w[-DSPINEL_STANDALONE].freeze)
     private_constant :Variant, :DEBUG_DEFINES, :DEVELOPMENT, :WINDOWS, :MAC_PACKAGE, :RELEASE
 
+    def self.build(platform, mode, archive:)
+      new(platform, mode, archive:).build
+    end
+
     # The iOS exporter uses this step without linking a desktop library.
     def self.compile(archive, host:, mode:, compiler:)
       variant = variant_for(host, mode)
@@ -35,19 +39,20 @@ module Build
     end
     private_class_method :variant_for
 
-    def initialize(platform, mode)
+    def initialize(platform, mode, archive:)
       @platform = platform
       @mode = mode
+      @archive = archive
       @compiler = platform.host == "macos" ? "c++" : "g++"
     end
 
-    def build(archive)
+    def build
       FileUtils.mkdir_p(File.dirname(target))
-      object = self.class.compile(archive, host: @platform.host, mode: @mode, compiler: [@compiler])
-      return unless Spinel.stale?(target, object, archive) || missing_import_library?
+      object = self.class.compile(@archive, host: @platform.host, mode: @mode, compiler: [@compiler])
+      return unless Spinel.stale?(target, object, @archive) || missing_import_library?
       abort "Spinel bridge changed. Rebuild and restart Godot." if @mode == "watch"
 
-      link(object, archive)
+      link(object)
     end
 
     private
@@ -68,9 +73,9 @@ module Build
       end
     end
 
-    def link(object, archive)
+    def link(object)
       name = File.basename(target)
-      Command.run(@compiler, object, archive, *link_flags(name), "-o", "build/#{name}")
+      Command.run(@compiler, object, @archive, *link_flags(name), "-o", "build/#{name}")
       File.rename("build/#{name}", target)
       File.rename("#{IMPORT_LIBRARY}.tmp", IMPORT_LIBRARY) if @platform.host == "windows"
     end

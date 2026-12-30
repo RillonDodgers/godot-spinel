@@ -50,7 +50,7 @@ module Build
       end
       Runtime.build(@platform.host) unless @platform.host == "windows"
       Addon.register
-      Bridge.new(@platform, @mode).build(archive)
+      Bridge.build(@platform, @mode, archive:)
     end
 
     def build_game_or_package
@@ -68,7 +68,8 @@ module Build
       result
     end
   end
+
   private_constant :Driver
 end
 
-Build::CLI.run(ARGV, root: __dir__) { |mode| Build.build(mode) } if $PROGRAM_NAME == __FILE__
+Build::CLI.run(ARGV, root: __dir__) { Build.build(it) } if $PROGRAM_NAME == __FILE__

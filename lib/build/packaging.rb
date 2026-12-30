@@ -31,15 +31,24 @@ module Build
     end
 
     def stage_addon(addon)
-      files.each do |file|
-        FileUtils.mkdir_p(File.dirname("#{addon}/#{file}"))
-        FileUtils.cp("#{Addon::ROOT}/#{file}", "#{addon}/#{file}")
-      end
-      FileUtils.cp("docs/addon.md", "#{addon}/README.md")
-      FileUtils.cp(%w[LICENSE THIRD_PARTY_NOTICES.md], addon)
-      append_licenses(addon) if @platform.host == "windows"
+      copy_addon_files(addon)
+      stage_licenses(addon)
       write_config(addon)
       write_extension(addon)
+    end
+
+    def copy_addon_files(addon)
+      files.each do |file|
+        destination = "#{addon}/#{file}"
+        FileUtils.mkdir_p(File.dirname(destination))
+        FileUtils.cp("#{Addon::ROOT}/#{file}", destination)
+      end
+      FileUtils.cp("docs/addon.md", "#{addon}/README.md")
+    end
+
+    def stage_licenses(addon)
+      FileUtils.cp(%w[LICENSE THIRD_PARTY_NOTICES.md], addon)
+      append_licenses(addon) if @platform.host == "windows"
     end
 
     def files

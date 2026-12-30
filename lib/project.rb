@@ -10,7 +10,7 @@ module Project
   module_function
 
   def temporary_project
-    Dir.mktmpdir { |path| yield Pathname(path) }
+    Dir.mktmpdir { yield Pathname(it) }
   end
 
   def copy_tree(source, destination, ignore = [])
@@ -38,17 +38,28 @@ module Project
 
   def copy_project(root, fixtures: false, clean_cpp: false)
     stage_build(root)
+    project = copy_demo(root, fixtures:)
+    prepare_build_cache(root, clean_cpp:)
+    project
+  end
+
+  def copy_demo(root, fixtures:)
     project = root / "demo"
     copy_tree("demo", project, %w[.godot __pycache__ .export sdk bin libgame.* libspinel.*])
     copy_tree(FIXTURES, project) if fixtures
+    project
+  end
+
+  def prepare_build_cache(root, clean_cpp:)
     cache = root / "build"
     cache.mkdir
-    %w[extension_api.json runtime].each { |name| File.symlink(Pathname("build/#{name}").realpath, cache / name) }
+    %w[extension_api.json runtime].each { File.symlink(Pathname("build/#{it}").realpath, cache / it) }
     # SCons rewrites headers when the selection changes.
     ignore = clean_cpp ? %w[*.o *.a gen .active-profile *.a.profile .sconsign* __pycache__] : []
     copy_tree("build/cpp", cache / "cpp", ignore)
-    project
   end
+
+  private_class_method :copy_demo, :prepare_build_cache
 
   def clock
     Process.clock_gettime(Process::CLOCK_MONOTONIC)
