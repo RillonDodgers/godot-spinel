@@ -1,8 +1,12 @@
 require "optparse"
 require_relative "../lib/command"
 
-display = false
+display = unit = false
+scene = nil
+started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 OptionParser.new do |parser|
+  parser.on("--unit", "Run just the fast Ruby tests") { unit = true }
+  parser.on("--scene NAME", "Run one integration check") { scene = it }
   parser.on("--display", "Also test native mouse mode") { display = true }
   parser.parse!
   abort parser.to_s unless ARGV.empty?
@@ -12,8 +16,17 @@ def integration(name, env = {})
   Command.run(env, RbConfig.ruby, "tests/integration/test_#{name}.rb", "--verbose")
 end
 
+at_exit { warn format("Test command: %.2f s", Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) }
+if scene
+  abort "Unknown scene check: #{scene}" unless File.read("tests/integration/test_scenes.rb").lines.any? { it.strip == "def test_#{scene}" }
+  Command.run({ "SPINEL_FOCUSED" => "1", "SPINEL_TEST_DISPLAY" => display ? "1" : "0" },
+              RbConfig.ruby, "tests/integration/test_scenes.rb", "--name", "test_#{scene}", "--verbose")
+  exit
+end
+
 # Keep the fast suite independent of generated artifacts and native libraries.
 Command.run(RbConfig.ruby, "-e", 'Dir["tests/unit/test_*.rb"].each { require_relative it }')
+exit if unit
 integration("build_cli")
 
 Command.run(RbConfig.ruby, "build.rb")

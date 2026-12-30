@@ -57,3 +57,15 @@ run = "ruby build.rb clean"
 description = "Export the Pulse example to build/ios/Pulse.xcodeproj"
 depends = ["build"]
 run = "ruby tools/ios.rb"
+
+[tasks.unit]
+description = "Run the fast Ruby tests without building Godot"
+run = "ruby tests/run.rb --unit"
+
+[tasks.focus]
+description = "Run a named scene check using the cached fixture project"
+run = "ruby tests/run.rb --scene"
+
+[tasks.feedback]
+description = "Measure unit and edit-to-result integration times"
+run = "ruby tests/feedback.rb"

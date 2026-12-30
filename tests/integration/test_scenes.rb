@@ -3,7 +3,12 @@ require_relative "../../lib/tests/integration_test"
 class ScenesTest < IntegrationTest
   # Compile and import the fixture project once. Each check gets a fresh Godot process.
   def self.project
-    @project ||= begin
+    @project ||= if ENV["SPINEL_FOCUSED"]
+      require_relative "../../lib/tests/focused_project"
+      project = FocusedProject.prepare
+      GodotRunner.new(project).import unless (project / ".godot/extension_list.cfg").file?
+      project
+    else
       root = Pathname(Dir.mktmpdir)
       Minitest.after_run { FileUtils.remove_entry(root) }
       project = Project.copy_project(root, fixtures: true)
