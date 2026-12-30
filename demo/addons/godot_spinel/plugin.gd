@@ -3,7 +3,7 @@ extends EditorPlugin
 
 const SCAN_MS := 40
 const DEBOUNCE_MS := 75
-const SUPERSEDED := 75 # build_native.py exit status
+const SUPERSEDED := 75 # build_native.rb exit status
 
 class GameplayDebugger extends EditorDebuggerPlugin:
 	func reload_game(digest: String) -> void:
@@ -31,10 +31,10 @@ class GameplayExport extends EditorExportPlugin:
 			return
 		var output := []
 		var started := Time.get_ticks_msec()
-		var script := ProjectSettings.globalize_path("res://../build.py")
+		var script := ProjectSettings.globalize_path("res://../build.rb")
 		if get_option("binary_format/architecture") != "arm64":
 			output.append("Select arm64 in Binary Format → Architecture.")
-		elif OS.execute("python3", ["-B", script, "release"], output, true) == 0:
+		elif OS.execute("ruby", [script, "release"], output, true) == 0:
 			print("Spinel: optimized gameplay ready in %d ms" % (Time.get_ticks_msec() - started))
 			build_finished.emit("")
 			return
@@ -67,7 +67,7 @@ var sources := {}
 var next_scan := 0
 var due := 0
 var started := 0
-var builder := ProjectSettings.globalize_path("res://").path_join("../build.py")
+var builder := ProjectSettings.globalize_path("res://").path_join("../build.rb")
 
 func _export_result(output: String) -> void:
 	_clear_errors()
@@ -167,7 +167,7 @@ func _show_errors(output: String) -> void:
 	add_control_to_bottom_panel(errors, "Spinel Build")
 	make_bottom_panel_item_visible(errors)
 
-# Match generate.py, including helpers. Timestamp resolution can miss fast saves.
+# Match generate.rb, including helpers. Timestamp resolution can miss fast saves.
 func _scan(path := "res://", result := {}) -> Dictionary:
 	var directory := DirAccess.open(path)
 	if directory:
@@ -183,7 +183,7 @@ func _scan(path := "res://", result := {}) -> Dictionary:
 
 static func _compile(script: String) -> Dictionary:
 	var output := []
-	var status := OS.execute("python3", ["-B", script, "watch"], output, true)
+	var status := OS.execute("ruby", [script, "watch"], output, true)
 	return {"status": status, "output": "\n".join(output)}
 
 func _process(_delta: float) -> void:
@@ -231,7 +231,7 @@ func _build() -> bool:
 	sources = _scan()
 	_clear_errors()
 	var output := []
-	var status := OS.execute("python3", ["-B", builder, "editor"], output, true)
+	var status := OS.execute("ruby", [builder, "editor"], output, true)
 	if status != 0:
 		_show_errors("\n".join(output))
 		return false
