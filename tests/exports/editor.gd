@@ -1,7 +1,7 @@
 @tool
 extends EditorPlugin
 
-# Installed only in the temporary project created by check_exports.py.
+# Installed only in the temporary project created by check_exports.rb.
 func _ready() -> void:
     run.call_deferred()
 
